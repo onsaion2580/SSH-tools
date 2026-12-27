@@ -2177,9 +2177,9 @@ window.__procSort = function (key) {
 /* ------------------------------- 启动 ------------------------------- */
 const bootTheme = (() => {
   try {
-    return localStorage.getItem('theme') === 'light' ? 'light' : 'dark';
+    return localStorage.getItem('theme') === 'dark' ? 'dark' : 'light';
   } catch {
-    return 'dark';
+    return 'light';
   }
 })();
 applyTheme(bootTheme);

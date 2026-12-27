@@ -55,7 +55,7 @@ var (
 	panels  = map[string]*panelHandle{}
 
 	themeMu   sync.Mutex
-	themeMode = "dark"
+	themeMode = "light"
 )
 
 type panelHandle struct {
