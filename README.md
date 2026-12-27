@@ -2,7 +2,7 @@
 
 轻量级 Windows 桌面 SSH 客户端（Go + WebView2），单 exe 运行，免安装。集成多节点终端、实时监控、路由跟踪、SFTP 文件管理与代码编辑器。
 
-![version](https://img.shields.io/badge/version-1.2-4C9AFF)
+![version](https://img.shields.io/badge/version-2.0-4C9AFF)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0078D6)
 ![size](https://img.shields.io/badge/size-~8%20MB-2EA043)
 ![license](https://img.shields.io/badge/license-MIT-2EA043)
@@ -66,6 +66,9 @@ go test ./...
 - GitHub：<https://github.com/onsaion2580/SSH-tools>
 - Gitee：<https://gitee.com/datao2233/SSH-tools>
 
-## 许可
+## 许可与使用条款
 
-基于 [MIT](LICENSE) 许可开源。
+本项目采用宽松的自由使用许可（见 [LICENSE](LICENSE)）：
+
+- **可随意使用**：你可以自由下载、运行、复制、修改、二次开发、商用或再分发给他人。
+- **必须标明原作者**：无论你如何使用或修改分发，都必须在软件或相关说明中保留原作者署名 **onsaion2580**、本许可声明及原项目地址（<https://github.com/onsaion2580/SSH-tools>）。

@@ -41,7 +41,7 @@ import (
 
 //go:generate echo "web assets are embedded"
 
-var version = "1.0.0-go"
+var version = "2.0.0"
 
 var (
 	win    webview2.WebView
