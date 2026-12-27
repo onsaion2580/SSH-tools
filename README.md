@@ -6,6 +6,7 @@
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0078D6)
 ![size](https://img.shields.io/badge/size-~7%20MB-2EA043)
 ![go](https://img.shields.io/badge/Go-1.26%2B-00ADD8)
+![license](https://img.shields.io/badge/license-MIT-2EA043)
 
 界面用 WebView2 渲染，逻辑与网络层是 Go；前端资源用 `//go:embed` 打进 exe，双击即用，不需要安装。
 早期版本基于 Electron（zip 约 100 MB），迁移到 Go 后体积降到 **约 7 MB**。
@@ -86,7 +87,7 @@
 
 ## 下载
 
-到 [Releases](../../releases) 下载最新 `SSH-Console-vX.Y-win64.zip`，解压后双击 `SSH-Console.exe`。
+到 [Releases](https://github.com/onsaion2580/SSH-tools/releases) 下载最新 `SSH-Console-vX.Y-win64.zip`，解压后双击 `SSH-Console.exe`。
 
 ## 运行要求
 
@@ -174,3 +175,9 @@ go build -trimpath -ldflags="-H windowsgui -s -w" -o dist\SSH-Console.exe .
 - 不支持 Win7；需要 WebView2 运行时。
 - `hosts.json` 使用 DPAPI 加密，换机器或换 Windows 账户需要重新录入密码 / 私钥。
 - 目录不支持直接下载，需先压缩再下载。
+
+## 许可
+
+[MIT](LICENSE) © 2026 onsaion2580
+
+第三方组件的许可归各自作者所有（xterm.js 为 MIT，pkg/sftp 与 golang.org/x/crypto 为 BSD 风格许可）。
