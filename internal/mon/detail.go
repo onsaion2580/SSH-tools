@@ -1,6 +1,7 @@
 package mon
 
 import (
+	"fmt"
 	"strings"
 	"time"
 )
@@ -46,6 +47,7 @@ type Detail struct {
 	Kernel   string        `json:"kernel"`
 	Arch     string        `json:"arch"`
 	Hostname string        `json:"hostname"`
+	Uptime   string        `json:"uptime"`
 	NCPU     int           `json:"ncpu"`
 	CPUs     []CPUModel    `json:"cpus"`
 	Modes    []ModeRow     `json:"modes"`
@@ -63,6 +65,7 @@ const cmdDetail = `export LC_ALL=C; ` +
 	`echo '@@KERNEL'; uname -r 2>/dev/null; ` +
 	`echo '@@ARCH'; uname -m 2>/dev/null; ` +
 	`echo '@@HOST'; hostname 2>/dev/null; ` +
+	`echo '@@UPTIME'; cat /proc/uptime 2>/dev/null; ` +
 	`echo '@@NPROC'; nproc 2>/dev/null || grep -c '^processor' /proc/cpuinfo 2>/dev/null; ` +
 	`echo '@@CPUINFO'; cat /proc/cpuinfo 2>/dev/null; ` +
 	`echo '@@STAT1'; grep '^cpu ' /proc/stat 2>/dev/null; ` +
@@ -86,6 +89,7 @@ func Collect(exec func(string) (string, error)) (*Detail, error) {
 	d.Kernel = strings.TrimSpace(sec["KERNEL"])
 	d.Arch = strings.TrimSpace(sec["ARCH"])
 	d.Hostname = strings.TrimSpace(sec["HOST"])
+	d.Uptime = FormatUptime(sec["UPTIME"])
 	d.NCPU = int(atof(sec["NPROC"]))
 	d.OS = ParseOSRelease(sec["OSREL"])
 	d.CPUs = ParseCPUInfo(sec["CPUINFO"])
@@ -121,6 +125,32 @@ func Collect(exec func(string) (string, error)) (*Detail, error) {
 	}
 	d.Vols = ParseDFAll(sec["DF"])
 	return d, nil
+}
+
+// FormatUptime 把 /proc/uptime 首列的秒数格式化成中文时长（如「3 天 2 小时 15 分钟」）
+func FormatUptime(raw string) string {
+	fields := strings.Fields(raw)
+	if len(fields) == 0 {
+		return ""
+	}
+	sec := int64(atof(fields[0]))
+	if sec < 60 {
+		return "不足 1 分钟"
+	}
+	d := sec / 86400
+	h := (sec % 86400) / 3600
+	m := (sec % 3600) / 60
+	parts := []string{}
+	if d > 0 {
+		parts = append(parts, fmt.Sprintf("%d 天", d))
+	}
+	if h > 0 {
+		parts = append(parts, fmt.Sprintf("%d 小时", h))
+	}
+	if m > 0 {
+		parts = append(parts, fmt.Sprintf("%d 分钟", m))
+	}
+	return strings.Join(parts, " ")
 }
 
 // ParseOSRelease 从 /etc/os-release 里取 PRETTY_NAME，取不到退回 NAME

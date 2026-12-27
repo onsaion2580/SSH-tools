@@ -1,9 +1,0 @@
-# 统一用 LF 存进仓库，避免 Windows 换行把每个文件都标记成改动
-* text=auto eol=lf
-
-# 二进制资源，不做任何转换
-*.png  binary
-*.ico  binary
-*.syso binary
-*.exe  binary
-*.zip  binary

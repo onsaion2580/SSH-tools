@@ -28,6 +28,7 @@ type fileReq struct {
 	Append bool     `json:"append"`
 	Data   string   `json:"data"`
 	Panel  string   `json:"panel"`
+	Client string   `json:"client"`
 	Req    int64    `json:"req"`
 	Format string   `json:"format"`
 }
@@ -131,6 +132,7 @@ func runFileOp(method string, in fileReq) {
 		m["op"] = op
 		m["req"] = in.Req
 		m["sid"] = in.Sid
+		m["client"] = in.Client
 		broadcast(m)
 	}
 	defer func() {

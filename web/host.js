@@ -134,8 +134,9 @@ window.api = {
     list: () => call('sessions.list'),
   },
   panel: {
-    open: (kind, sid, sort) => call('panel.open', { kind, sid, sort: sort || '' }),
+    open: (kind, sid, sort, extra) => call('panel.open', { kind, sid, sort: sort || '', extra: extra || '' }),
     close: (kind) => call('panel.close', kind),
+    closeSelf: () => call('panel.closeSelf'),
     snapshot: (sid) => call('panel.snapshot', sid),
   },
   geo: {
@@ -177,5 +178,12 @@ window.api = {
     set: (mode) => call('win.theme', mode),
     onChange: (fn) => listeners.theme.push(fn),
   },
+  settings: {
+    get: () => call('settings.get'),
+    pickKeyDir: () => call('settings.pickKeyDir'),
+    setKeyDir: (dir) => call('settings.setKeyDir', dir || ''),
+    openKeyDir: () => call('settings.openKeyDir'),
+  },
+  openExternal: (url) => call('shell.open', url),
   appInfo: () => call('app.info'),
 };

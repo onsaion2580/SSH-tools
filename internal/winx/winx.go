@@ -41,6 +41,9 @@ var (
 	procCryptProtectData     = crypt32.NewProc("CryptProtectData")
 	procCryptUnprotectData   = crypt32.NewProc("CryptUnprotectData")
 	procLocalFree            = kernel32.NewProc("LocalFree")
+	procCoTaskMemFree        = ole32.NewProc("CoTaskMemFree")
+	procSHBrowseForFolderW   = shell32.NewProc("SHBrowseForFolderW")
+	procSHGetPathFromIDListW = shell32.NewProc("SHGetPathFromIDListW")
 )
 
 const (
@@ -397,6 +400,74 @@ func pickFileModal(owner uintptr, title string) string {
 		if code, _, _ := procCommDlgExtendedError.Call(); code != 0 {
 			logPickError(code)
 		}
+		return ""
+	}
+	return windows.UTF16ToString(buf)
+}
+
+/* ------------------------------ 目录选择框 ------------------------------ */
+
+// browseInfoW 对应 Win32 BROWSEINFOW（x64 对齐 72 字节）
+type browseInfoW struct {
+	hwndOwner      uintptr
+	pidlRoot       uintptr
+	pszDisplayName *uint16
+	lpszTitle      *uint16
+	ulFlags        uint32
+	_              uint32
+	lpfn           uintptr
+	lParam         uintptr
+	iImage         int32
+	_              uint32
+}
+
+// PickDirAsync 弹系统「选择文件夹」对话框（支持「新建文件夹」按钮），取消返回空串。
+// 与 PickFileAsync 一样跑在后台独立线程并复用 pickMu，绝不阻塞 WebView2 回调线程。
+func PickDirAsync(owner uintptr, title string) <-chan string {
+	ch := make(chan string, 1)
+	go func() {
+		pickMu.Lock()
+		defer pickMu.Unlock()
+		done := make(chan string, 1)
+		go func() {
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+			hr, _, _ := procCoInitializeEx.Call(0, coinitApartmentThreaded)
+			if int32(hr) >= 0 {
+				defer procCoUninitialize.Call()
+			}
+			done <- pickDirModal(owner, title)
+		}()
+		ch <- <-done
+	}()
+	return ch
+}
+
+func pickDirModal(owner uintptr, title string) string {
+	title16, err := windows.UTF16PtrFromString(title)
+	if err != nil {
+		title16, _ = windows.UTF16PtrFromString("选择文件夹")
+	}
+	display := make([]uint16, 512)
+	// BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE
+	const bfFlags = 0x0001 | 0x0040
+	bi := browseInfoW{
+		hwndOwner:      owner,
+		pszDisplayName: &display[0],
+		lpszTitle:      title16,
+		ulFlags:        bfFlags,
+	}
+	pidl, _, _ := procSHBrowseForFolderW.Call(uintptr(unsafe.Pointer(&bi)))
+	runtime.KeepAlive(bi)
+	if pidl == 0 {
+		return ""
+	}
+	defer procCoTaskMemFree.Call(pidl)
+
+	buf := make([]uint16, windows.MAX_PATH*4)
+	r, _, _ := procSHGetPathFromIDListW.Call(pidl, uintptr(unsafe.Pointer(&buf[0])))
+	runtime.KeepAlive(buf)
+	if r == 0 {
 		return ""
 	}
 	return windows.UTF16ToString(buf)

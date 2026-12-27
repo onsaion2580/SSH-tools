@@ -23,6 +23,21 @@ cache size	: 16384 KB
 bogomips	: 4800.00
 `
 
+func TestFormatUptime(t *testing.T) {
+	cases := map[string]string{
+		"3661.20 12345.67":      "1 小时 1 分钟",
+		"273600.5 100.0":        "3 天 4 小时",
+		"3720":                  "1 小时 2 分钟",
+		"25.0 1.0":              "不足 1 分钟",
+		"":                      "",
+	}
+	for in, want := range cases {
+		if got := FormatUptime(in); got != want {
+			t.Fatalf("FormatUptime(%q) = %q，期望 %q", in, got, want)
+		}
+	}
+}
+
 func TestParseCPUInfo(t *testing.T) {
 	cpus := ParseCPUInfo(cpuinfoSample)
 	if len(cpus) != 2 {

@@ -60,7 +60,21 @@ func (r *Resolved) Passphrase() string { return decrypt(r.Rec.Passphrase) }
 
 var fileMu sync.Mutex
 
-func Dir() string {
+// keyDir 只存自定义目录偏好；指针文件 settings.json 始终放在 DefaultDir()，重启能找到它。
+var (
+	dirMu        sync.RWMutex
+	dirOnce      sync.Once
+	customKeyDir string
+)
+
+type settingsFileData struct {
+	KeyDir string `json:"keyDir"`
+}
+
+func settingsPath() string { return filepath.Join(DefaultDir(), "settings.json") }
+
+// DefaultDir 默认配置目录 %APPDATA%\SSH Console（动态读环境变量，方便测试切换 APPDATA）
+func DefaultDir() string {
 	base := os.Getenv("APPDATA")
 	if base == "" {
 		base, _ = os.UserConfigDir()
@@ -68,10 +82,145 @@ func Dir() string {
 	return filepath.Join(base, "SSH Console")
 }
 
+func loadDirSetting() {
+	b, err := os.ReadFile(settingsPath())
+	if err != nil {
+		return
+	}
+	var s settingsFileData
+	if json.Unmarshal(b, &s) == nil && strings.TrimSpace(s.KeyDir) != "" {
+		p := filepath.Clean(strings.TrimSpace(s.KeyDir))
+		if filepath.IsAbs(p) {
+			dirMu.Lock()
+			customKeyDir = p
+			dirMu.Unlock()
+		}
+	}
+}
+
+// InitSettings 启动时加载自定义密钥存放目录
+func InitSettings() { dirOnce.Do(loadDirSetting) }
+
+// Dir 当前实际存放 hosts.json（加密密钥/密码）的目录
+func Dir() string {
+	dirOnce.Do(loadDirSetting)
+	dirMu.RLock()
+	d := customKeyDir
+	dirMu.RUnlock()
+	if d != "" {
+		return d
+	}
+	return DefaultDir()
+}
+
+// KeyDirInfo 返回当前生效目录与默认目录
+func KeyDirInfo() (cur, def string) {
+	return Dir(), DefaultDir()
+}
+
 func file() string { return filepath.Join(Dir(), "hosts.json") }
 
-func readRawStrict() ([]Host, error) {
-	b, err := os.ReadFile(file())
+func saveDirSetting(custom string) error {
+	if err := os.MkdirAll(DefaultDir(), 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(settingsFileData{KeyDir: custom}, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(DefaultDir(), "settings-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	ok := false
+	defer func() {
+		_ = tmp.Close()
+		if !ok {
+			_ = os.Remove(name)
+		}
+	}()
+	if _, err = tmp.Write(b); err == nil {
+		err = tmp.Sync()
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err = os.Rename(name, settingsPath()); err != nil {
+		return err
+	}
+	ok = true
+	return nil
+}
+
+// SetKeyDir 切换密钥/凭据存放目录（传空字符串恢复默认目录）：
+// 先把现有 hosts.json 完整写到目标目录并落盘 settings.json，成功后再切目录并清理旧文件。
+func SetKeyDir(newDir string) (string, error) {
+	InitSettings()
+	fileMu.Lock()
+	defer fileMu.Unlock()
+
+	cur := Dir()
+	trim := strings.TrimSpace(newDir)
+	target := DefaultDir()
+	custom := ""
+	if trim != "" {
+		target = filepath.Clean(trim)
+		if !filepath.IsAbs(target) {
+			return "", fmt.Errorf("目录必须是完整路径")
+		}
+		custom = target
+	}
+
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		return "", fmt.Errorf("无法创建目录：%v", err)
+	}
+
+	sameDir := strings.EqualFold(target, cur)
+	if !sameDir {
+		list, err := readRawStrictFrom(filepath.Join(cur, "hosts.json"))
+		if err != nil {
+			return "", err
+		}
+		dstFile := filepath.Join(target, "hosts.json")
+		_, statErr := os.Stat(dstFile)
+		targetExisted := statErr == nil
+		if err := writeRawToDir(target, list); err != nil {
+			return "", fmt.Errorf("写入新目录失败：%v", err)
+		}
+		if err := saveDirSetting(custom); err != nil {
+			if !targetExisted {
+				_ = os.Remove(dstFile)
+			}
+			return "", fmt.Errorf("保存目录设置失败：%v", err)
+		}
+		dirMu.Lock()
+		customKeyDir = custom
+		dirMu.Unlock()
+		_ = os.Remove(filepath.Join(cur, "hosts.json"))
+		return target, nil
+	}
+
+	// 目录本身没变，但若原来是「显式指向默认路径」现在改回空（或反过来），同步一次 settings.json
+	dirMu.RLock()
+	prevCustom := customKeyDir
+	dirMu.RUnlock()
+	if prevCustom != custom {
+		if err := saveDirSetting(custom); err != nil {
+			return "", fmt.Errorf("保存目录设置失败：%v", err)
+		}
+		dirMu.Lock()
+		customKeyDir = custom
+		dirMu.Unlock()
+	}
+	return target, nil
+}
+
+func readRawStrictFrom(path string) ([]Host, error) {
+	b, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return []Host{}, nil
@@ -95,6 +244,8 @@ func readRawStrict() ([]Host, error) {
 	return nil, fmt.Errorf("主机配置文件已损坏或格式不受支持，已停止覆盖保存")
 }
 
+func readRawStrict() ([]Host, error) { return readRawStrictFrom(file()) }
+
 func readRaw() []Host {
 	list, err := readRawStrict()
 	if err != nil {
@@ -103,8 +254,10 @@ func readRaw() []Host {
 	return list
 }
 
-func writeRaw(list []Host) error {
-	if err := os.MkdirAll(Dir(), 0o700); err != nil {
+func writeRaw(list []Host) error { return writeRawToDir(Dir(), list) }
+
+func writeRawToDir(dir string, list []Host) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	b, err := json.MarshalIndent(list, "", "  ")
@@ -112,7 +265,7 @@ func writeRaw(list []Host) error {
 		return err
 	}
 	// 先写同目录临时文件再替换，程序中断也不会留下半个 JSON。
-	tmp, err := os.CreateTemp(Dir(), "hosts-*.tmp")
+	tmp, err := os.CreateTemp(dir, "hosts-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -133,7 +286,7 @@ func writeRaw(list []Host) error {
 	if err != nil {
 		return err
 	}
-	if err = os.Rename(name, file()); err != nil {
+	if err = os.Rename(name, filepath.Join(dir, "hosts.json")); err != nil {
 		return err
 	}
 	ok = true

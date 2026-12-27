@@ -7,9 +7,11 @@
   const $ = (s) => document.querySelector(s);
 
   const ARCHIVE_RE = /\.(tar\.gz|tgz|tar\.bz2|tbz2|tar\.xz|txz|tar|zip|gz)$/i;
-  const TEXT_RE = /\.(txt|md|markdown|conf|cfg|ini|json|ya?ml|sh|bash|profile|zsh|py|js|mjs|ts|go|php|html?|css|scss|log|service|env|sql|lua|rs|java|c|h|cpp|hpp|toml|xml|properties|crt|pem)$/i;
+  const TEXT_RE = /\.(txt|md|markdown|conf|cfg|ini|json|ya?ml|sh|bash|profile|zsh|py|js|mjs|cjs|jsx|ts|tsx|vue|go|php|html?|css|scss|less|log|service|env|sql|lua|rs|java|c|h|cpp|hpp|toml|xml|properties|crt|pem|dockerfile)$/i;
 
   let sid = '';
+  // 每个窗口实例的唯一标识：回包广播给所有窗口时，只认领本窗口发出的请求，避免与文件管理/其它编辑器窗口抢 req 号
+  const clientId = Math.random().toString(36).slice(2) + Date.now().toString(36);
   let cwd = '';
   let home = '';
   let parent = '';
@@ -29,18 +31,44 @@
   let marqueeClick = false;           // 框选结束后的那一次 click 不再清空选择
   const pending = new Map();
 
-  const ICON_DIR =
-    '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">' +
-    '<path fill="currentColor" d="M1.5 3.2c0-.55.45-1 1-1h3.1l1.3 1.6h6.6c.55 0 1 .45 1 1v7.4c0 .55-.45 1-1 1H2.5c-.55 0-1-.45-1-1V3.2z"/>' +
-    '</svg>';
-  const ICON_FILE =
-    '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">' +
-    '<path fill="currentColor" d="M4 1.5h5l3.5 3.5v9c0 .3-.25.5-.5.5H4c-.3 0-.5-.2-.5-.5V2c0-.3.2-.5.5-.5zm5 1v3h3l-3-3z"/>' +
-    '</svg>';
-  const ICON_LINK =
-    '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">' +
-    '<path fill="currentColor" d="M6.6 9.4a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7l-1 1 1 1 1-1a1.2 1.2 0 0 1 1.7 1.7l-2 2a1.2 1.2 0 0 1-1.7 0l-1 1zm2.8-2.8a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l1-1-1-1-1 1a1.2 1.2 0 0 1-1.7-1.7l2-2a1.2 1.2 0 0 1 1.7 0l1-1z"/>' +
-    '</svg>';
+  /* 宝塔同款文件图标（css_sprites.png 雪碧图 + icon-bg / *-icon 定位类） */
+  const ICON_EXT_MAP = {
+    php: 'php-icon',
+    py: 'py-icon', pyw: 'py-icon',
+    sh: 'sh-icon', bash: 'sh-icon', zsh: 'sh-icon',
+    js: 'js-icon', mjs: 'js-icon', cjs: 'js-icon', jsx: 'js-icon',
+    css: 'css-icon', less: 'css-icon', scss: 'css-icon',
+    html: 'html-icon', htm: 'html-icon',
+    xml: 'xml-icon',
+    json: 'json-icon',
+    sql: 'sql-icon',
+    java: 'java-icon',
+    lua: 'lua-icon',
+    log: 'log-icon',
+    doc: 'doc-icon', docx: 'doc-icon',
+    xls: 'xls-icon', xlsx: 'xls-icon', csv: 'xls-icon',
+    ppt: 'ppt-icon', pptx: 'ppt-icon',
+    pdf: 'pdf-icon',
+    png: 'png-icon', svg: 'png-icon',
+    jpg: 'jpg-icon', jpeg: 'jpeg-icon',
+    gif: 'gif-icon', bmp: 'bmp-icon', webp: 'webp-icon', ico: 'ico-icon',
+    mp4: 'mp4-icon', avi: 'avi-icon', mkv: 'mkv-icon', mov: 'mov-icon',
+    mpg: 'mpg-icon', mpeg: 'mpeg-icon', webm: 'webm-icon',
+    rm: 'rm-icon', rmvb: 'rmvb-icon', wmv: 'wmv-icon', flv: 'mp4-icon',
+    mp3: 'wma-icon', wma: 'wma-icon', wav: 'wma-icon', flac: 'wma-icon', ogg: 'wma-icon', m4a: 'wma-icon',
+    swf: 'swf-icon', apk: 'apk-icon', cdr: 'cdr-icon',
+    mdb: 'access-icon', accdb: 'access-icon',
+  };
+  const ARCHIVE_ICON_EXTS = /^(zip|rar|7z|gz|tgz|tar|bz2|xz|war)$/;
+
+  function iconClassFor(e) {
+    if (e.isDir) return 'folder-icon';
+    const name = String(e.name || '').toLowerCase();
+    if (/^(\.bashrc|\.bash_profile|\.zshrc|\.profile|bashrc|profile)$/.test(name)) return 'sh-icon';
+    const ext = name.indexOf('.') >= 0 ? name.split('.').pop() : '';
+    if (ARCHIVE_ICON_EXTS.test(ext)) return 'compress-icon';
+    return ICON_EXT_MAP[ext] || 'file-icon';
+  }
 
   function api() {
     return window.api.files;
@@ -70,7 +98,7 @@
       const timer = setTimeout(() => finish({ ok: false, message: '请求超时（服务器没回应）' }), ms);
       pending.set(req, finish);
       const panel = typeof PANEL_KIND !== 'undefined' ? PANEL_KIND : 'files';
-      fn(Object.assign({ sid, req, panel }, payload || {})).catch(() => {
+      fn(Object.assign({ sid, req, panel, client: clientId }, payload || {})).catch(() => {
         finish({ ok: false, message: '请求发送失败' });
       });
     });
@@ -95,6 +123,9 @@
   function say(text) {
     const foot = $('#fileFoot');
     if (foot) foot.textContent = text;
+    const ep = $('#editorPage');
+    const st = $('#fileEditStatus');
+    if (st && ep && !ep.hidden) st.textContent = text || '';
   }
 
   function joinPath(dir, name) {
@@ -125,7 +156,7 @@
     const sub = $('#fileSub');
     if (sub) {
       const n = sel.size;
-      sub.textContent = `${home ? 'SFTP · ' + home : 'SFTP'} · ${all.length} 项` + (n ? ` · 选中 ${n}` : '');
+      sub.textContent = `${cwd ? 'SFTP · ' + cwd : 'SFTP'} · ${all.length} 项` + (n ? ` · 选中 ${n}` : '');
     }
     const p = $('#filePath');
     if (p && document.activeElement !== p) p.value = cwd;
@@ -171,11 +202,11 @@
     box.innerHTML = view
       .map((e, i) => {
         const cls = e.isDir ? 'dir' : 'file';
-        const icon = e.isLink ? ICON_LINK : e.isDir ? ICON_DIR : ICON_FILE;
+        const iconCls = iconClassFor(e);
         const selCls = sel.has(e.path) ? ' sel' : '';
         return (
           `<div class="file-row${selCls}" data-i="${i}">` +
-          `<span class="ficon ${cls}">${icon}</span>` +
+          `<span class="ficon ${cls}"><i class="icon-bg ${iconCls}"></i></span>` +
           `<span class="fname" title="${window.esc(e.name)}">${window.esc(e.name)}${e.isLink ? '<i class="flink">链接</i>' : ''}</span>` +
           `<span class="fsize">${fmtSize(e)}</span>` +
           `<span class="fmode">${window.esc(e.mode || '')}</span>` +
@@ -215,7 +246,7 @@
       sel = new Set();
       anchor = -1;
       paint();
-      say(`共 ${all.length} 项 · 双击进入/编辑，右键更多操作`);
+      say('');
     } finally {
       loading = false;
       if (navWant !== null) {
@@ -391,7 +422,11 @@
     return bytes;
   }
 
-  async function openEntry(e) {
+  function isEditorWin() {
+    return typeof PANEL_KIND !== 'undefined' && PANEL_KIND === 'editor';
+  }
+
+  function openEntry(e) {
     if (e.isDir) {
       nav(e.path);
       return;
@@ -401,64 +436,226 @@
       downloadOne(e);
       return;
     }
-    say('正在读取 ' + e.name + '…');
-    const r = await ask('read', { path: e.path });
-    if (!r || !r.ok) {
-      say((r && r.message) || '读取失败');
-      return toastMsg((r && r.message) || '读取失败', 'err');
+    // 单独弹一个「编辑器」窗口改代码，文件管理窗口保留不动
+    if (window.api && window.api.panel) {
+      window.api.panel.open('editor', sid, '', e.path).then((res) => {
+        if (res && res.ok === false) toastMsg(res.message || '无法打开编辑器', 'err');
+      }).catch(() => toastMsg('无法打开编辑器', 'err'));
     }
-    if (r.data === undefined) return toastMsg('读取失败', 'err');
+  }
+
+  async function loadEditorFile(filePath) {
+    if (!filePath) {
+      say('缺少文件路径');
+      return;
+    }
+    say('正在读取…');
+    const r = await ask('read', { path: filePath });
+    const name = String(filePath).split('/').pop() || filePath;
+    if (!r || !r.ok || r.data === undefined) {
+      const msg = (r && r.message) || '读取失败';
+      say(msg);
+      toastMsg(msg, 'err');
+      return;
+    }
     const bytes = b64decodeToBytes(r.data);
-    // 有 NUL 字节就当二进制，直接走下载，别在编辑器里放乱码
     for (let i = 0; i < bytes.length; i++) {
       if (bytes[i] === 0) {
-        toastMsg('这是二进制文件，改为下载');
-        downloadOne(e);
+        say('二进制文件不支持文本编辑');
+        toastMsg('这是二进制文件，不支持文本编辑', 'err');
         return;
       }
     }
-    let text = '';
-    try {
-      text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-    } catch (err) {
-      toastMsg('不是文本文件', 'err');
-      return;
-    }
-    openEditor({ path: e.path, name: e.name }, text);
-    say('已打开 ' + e.name);
+    const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    openEditor({ path: filePath, name }, text);
+    say('');
+  }
+
+  let cmEditor = null; // CodeMirror 实例（复用，不反复重建）
+
+  // 按扩展名 / 特殊文件名挑语法高亮模式（CodeMirror MIME）
+  function modeForFile(name, path) {
+    const base = String(name || '').toLowerCase();
+    if (/^dockerfile(\.|$)/.test(base) || /\.dockerfile$/.test(base)) return 'text/x-dockerfile';
+    if (base === 'nginx.conf' || (path && path.indexOf('/nginx/') >= 0 && /\.(conf|vhost)$/.test(base))) return 'text/x-nginx-conf';
+    if (/^(\.bashrc|\.bash_profile|\.zshrc|\.profile|bashrc|profile)$/.test(base)) return 'text/x-sh';
+    const ext = base.split('.').pop();
+    const map = {
+      sh: 'text/x-sh', bash: 'text/x-sh', zsh: 'text/x-sh',
+      py: 'text/x-python', pyw: 'text/x-python',
+      js: 'text/javascript', mjs: 'text/javascript', cjs: 'text/javascript', jsx: 'text/javascript',
+      ts: 'text/typescript', tsx: 'text/typescript',
+      json: 'application/json',
+      html: 'text/html', htm: 'text/html',
+      xml: 'application/xml', svg: 'application/xml',
+      css: 'text/css', scss: 'text/x-scss', less: 'text/x-less',
+      yaml: 'text/x-yaml', yml: 'text/x-yaml',
+      sql: 'text/x-sql',
+      md: 'text/x-markdown', markdown: 'text/x-markdown',
+      php: 'application/x-httpd-php',
+      nginx: 'text/x-nginx-conf',
+      lua: 'text/x-lua',
+      toml: 'text/x-toml',
+      go: 'text/x-go',
+      c: 'text/x-csrc', h: 'text/x-csrc', cpp: 'text/x-c++src', cc: 'text/x-c++src', hpp: 'text/x-c++src',
+      java: 'text/x-java', cs: 'text/x-csharp',
+    };
+    return map[ext] || null;
+  }
+
+  function editorThemeName() {
+    return document.documentElement.dataset.theme === 'light' ? 'eclipse' : 'monokai';
+  }
+
+  function paintEditTitle() {
+    const el = $('#fileEditName');
+    if (el && editing) el.textContent = (editing.dirty ? '● ' : '') + editing.path;
+  }
+
+  function ensureCM() {
+    if (cmEditor || typeof window.CodeMirror !== 'function') return cmEditor;
+    const area = $('#fileEditArea');
+    cmEditor = window.CodeMirror.fromTextArea(area, {
+      theme: editorThemeName(),
+      lineNumbers: true,
+      lineWrapping: true,
+      styleActiveLine: true,
+      matchBrackets: true,
+      autoCloseBrackets: true,
+      foldGutter: true,
+      gutters: ['CodeMirror-linenumbers', 'CodeMirror-foldgutter'],
+      indentUnit: 4,
+      tabSize: 4,
+      extraKeys: {
+        'Ctrl-S': () => saveEditor(),
+        'Cmd-S': () => saveEditor(),
+        'Ctrl-H': 'replace',
+        F3: 'findNext',
+        'Shift-F3': 'findPrev',
+        'Shift-Tab': 'indentLess',
+      },
+    });
+    cmEditor.on('change', () => {
+      if (editing && !editing.loading) {
+        editing.dirty = true;
+        paintEditTitle();
+      }
+    });
+    return cmEditor;
   }
 
   function openEditor(info, text) {
-    editing = Object.assign({ dirty: false }, info);
     const box = $('#fileEdit');
     const area = $('#fileEditArea');
     if (!box || !area) return;
-    $('#fileEditName').textContent = info.path;
-    area.value = text;
-    area.scrollTop = 0;
     box.hidden = false;
-    setTimeout(() => area.focus(), 30);
+    editing = { path: info.path, name: info.name, dirty: false, saving: false, loading: true };
+    const cm = ensureCM();
+    if (cm) {
+      cm.setOption('mode', modeForFile(info.name, info.path));
+      cm.setOption('theme', editorThemeName());
+      cm.setValue(text || '');
+      cm.clearHistory();
+    } else {
+      area.value = text || '';
+    }
+    editing.loading = false;
+    paintEditTitle();
+    setTimeout(() => {
+      if (!editing || editing.path !== info.path) return;
+      if (cm) {
+        cm.refresh();
+        cm.setCursor({ line: 0, ch: 0 });
+        cm.scrollTo(0, 0);
+        cm.focus();
+      } else {
+        area.focus();
+      }
+    }, 30);
   }
 
   function closeEditor() {
-    const box = $('#fileEdit');
-    if (box) box.hidden = true;
     editing = null;
+    closeCMMenu();
+    if (isEditorWin() && window.api && window.api.panel) {
+      window.api.panel.closeSelf().catch(() => {});
+    }
   }
 
   async function saveEditor() {
-    if (!editing) return;
+    if (!editing || editing.saving) return;
     const area = $('#fileEditArea');
-    const data = b64encode(area.value);
+    const value = cmEditor ? cmEditor.getValue() : area.value;
+    const target = editing;
+    target.saving = true;
     say('正在保存…');
-    const r = await ask('write', { path: editing.path, data });
-    if (!r || !r.ok) return toastMsg((r && r.message) || '保存失败', 'err');
-    toastMsg('已保存 ' + editing.name);
-    editing.dirty = false;
-    say('已保存 ' + editing.name);
-    nav(cwd);
-    closeEditor();
+    try {
+      const data = b64encode(value);
+      const r = await ask('write', { path: target.path, data });
+      if (!r || !r.ok) return toastMsg((r && r.message) || '保存失败', 'err');
+      if (editing !== target) return;
+      target.dirty = false;
+      paintEditTitle();
+      toastMsg('已保存 ' + target.name, 'ok');
+      say('已保存 ' + target.name);
+    } finally {
+      target.saving = false;
+    }
   }
+
+  /* 编辑器内右键菜单：复制 / 剪切 / 粘贴 / 全选 / 查找 / 替换（直接操作 CodeMirror 选区） */
+  let cmMenuEl = null;
+
+  function closeCMMenu() {
+    if (cmMenuEl) {
+      cmMenuEl.remove();
+      cmMenuEl = null;
+    }
+  }
+
+  function showCMMenu(x, y) {
+    closeCMMenu();
+    const cm = cmEditor;
+    if (!cm) return;
+    const hasSel = !!cm.getSelection();
+    const items = [
+      { label: '复制', disabled: !hasSel, act: async () => { const t = cm.getSelection(); if (t) { await window.api.clip.write(t); cm.focus(); } } },
+      { label: '剪切', disabled: !hasSel, act: async () => { const t = cm.getSelection(); if (t) { await window.api.clip.write(t); cm.replaceSelection(''); cm.focus(); } } },
+      { label: '粘贴', act: async () => { const t = await window.api.clip.read(); if (t) { cm.focus(); cm.replaceSelection(t); } } },
+      { sep: true },
+      { label: '全选', act: () => { cm.focus(); cm.execCommand('selectAll'); } },
+      { label: '查找', act: () => { cm.focus(); cm.execCommand('find'); } },
+      { label: '替换', act: () => { cm.focus(); cm.execCommand('replace'); } },
+    ];
+    const el = document.createElement('div');
+    el.className = 'file-menu';
+    el.style.position = 'fixed';
+    el.style.zIndex = '90';
+    el.innerHTML = items
+      .map((it, i) =>
+        it.sep
+          ? '<div class="fm-sep"></div>'
+          : `<button type="button" class="fm-item" data-ci="${i}"${it.disabled ? ' disabled' : ''}>${window.esc(it.label)}</button>`
+      )
+      .join('');
+    document.body.appendChild(el);
+    el.hidden = false;
+    const r = el.getBoundingClientRect();
+    el.style.left = `${Math.max(8, Math.min(x, window.innerWidth - r.width - 8))}px`;
+    el.style.top = `${Math.max(8, Math.min(y, window.innerHeight - r.height - 8))}px`;
+    cmMenuEl = el;
+    el.addEventListener('click', (ev) => {
+      const b = ev.target.closest('button[data-ci]');
+      if (!b || b.disabled) return;
+      const it = items[Number(b.dataset.ci)];
+      closeCMMenu();
+      if (it && it.act) it.act();
+    });
+  }
+
+  document.addEventListener('mousedown', (e) => {
+    if (cmMenuEl && !cmMenuEl.contains(e.target)) closeCMMenu();
+  }, true);
 
   /* ------------------------------ 右键菜单 ------------------------------ */
 
@@ -1021,6 +1218,7 @@
 
     box.addEventListener('contextmenu', (ev) => {
       ev.preventDefault();
+      ev.stopPropagation(); // 文件区用自己的菜单，不再冒泡触发通用复制菜单
       const row = ev.target.closest('.file-row');
       hideMenu();
       if (row) {
@@ -1038,7 +1236,8 @@
   }
 
   function bindTools() {
-    $('#fileUp').addEventListener('click', () => nav(parent || home));    $('#fileHome').addEventListener('click', () => nav(home));
+    $('#fileUp').addEventListener('click', () => nav(parent || '/'));
+    $('#fileHome').addEventListener('click', () => nav('/'));
     $('#fileGo').addEventListener('click', () => nav($('#filePath').value.trim()));
     $('#filePath').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') nav($('#filePath').value.trim());
@@ -1094,38 +1293,12 @@
       });
     });
 
-    $('#fileEditSave').addEventListener('click', saveEditor);
-    $('#fileEditClose').addEventListener('click', () => {
-      if (editing && editing.dirty) {
-        window.askConfirm({ title: '放弃修改', html: '<p class="modal-hint">有未保存的改动，确定关闭吗？</p>', okText: '关闭' }).then((ok) => {
-          if (ok) closeEditor();
-        });
-        return;
-      }
-      closeEditor();
-    });
-    $('#fileEditArea').addEventListener('input', () => {
-      if (editing) editing.dirty = true;
-    });
-
     document.addEventListener('click', (ev) => {
       if (!ev.target.closest('#fileMenu')) hideMenu();
     });
     window.addEventListener('blur', hideMenu);
 
     document.addEventListener('keydown', (e) => {
-      // 编辑器里只用 Ctrl+S 保存，其余按键交给 textarea
-      if (editing && !$('#fileEdit').hidden) {
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-          e.preventDefault();
-          saveEditor();
-        }
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          $('#fileEditClose').click();
-        }
-        return;
-      }
       if (e.key === 'Escape') {
         if (!$('#fileMenu').hidden) {
           hideMenu();
@@ -1207,7 +1380,78 @@
     });
   }
 
+  function bindEditorTools() {
+    $('#fileEditSave').addEventListener('click', saveEditor);
+    $('#fileEditClose').addEventListener('click', () => {
+      if (editing && editing.dirty) {
+        window.askConfirm({ title: '放弃修改', html: '<p class="modal-hint">有未保存的改动，确定关闭吗？</p>', okText: '关闭' }).then((ok) => {
+          if (ok) closeEditor();
+        });
+        return;
+      }
+      closeEditor();
+    });
+    $('#fileEditArea').addEventListener('input', () => {
+      if (editing) editing.dirty = true;
+    });
+    // 编辑器区域右键：在 CodeMirror 里出代码编辑菜单，不冒泡到通用页面菜单
+    $('#fileEdit').addEventListener('contextmenu', (ev) => {
+      if (ev.target.closest('input, .CodeMirror-dialog')) return;
+      if (!ev.target.closest('.CodeMirror')) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      showCMMenu(ev.clientX, ev.clientY);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && cmMenuEl) {
+        e.preventDefault();
+        closeCMMenu();
+        return;
+      }
+      if (!editing) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        saveEditor();
+      } else if (e.key === 'Escape') {
+        if (document.querySelector('.CodeMirror-dialog')) return; // 查找/替换框开着时 Esc 只关查找框
+        e.preventDefault();
+        $('#fileEditClose').click();
+      }
+    });
+    // 主窗口切换亮 / 暗色时，打开的代码编辑器同步换主题
+    if (window.api && window.api.theme && window.api.theme.onChange) {
+      window.api.theme.onChange((mode) => {
+        if (cmEditor) cmEditor.setOption('theme', mode === 'light' ? 'eclipse' : 'monokai');
+      });
+    }
+  }
+
   let booted = false;
+  let transportInit = false;
+
+  function initTransport() {
+    if (transportInit) return;
+    transportInit = true;
+    api().onChange((msg) => {
+      // 回包是广播给所有窗口的：按 client（同窗口）+ sid（会话）双重认领
+      if (msg.client && msg.client !== clientId) return;
+      if (msg.sid && sid && msg.sid !== sid) return;
+      // 后端流式上传（选文件上传）的进度事件，没有对应的 Promise
+      if (msg.type === 'up') {
+        upSet(msg.id, {
+          name: msg.name || '',
+          total: msg.total || 0,
+          done: msg.done || 0,
+          state: msg.state || 'progress',
+          message: msg.message || '',
+        });
+        return;
+      }
+      const done = pending.get(msg.req);
+      if (!done) return;
+      done(msg);
+    });
+  }
 
   window.FileUI = {
     boot(panelSid) {
@@ -1217,28 +1461,18 @@
         return;
       }
       booted = true;
+      initTransport();
       bindTools();
       bindRows();
-      api().onChange((msg) => {
-        // 回包是广播给所有窗口的：别的会话的面板发来的 req 号可能和我撞号，按 sid 认领
-        if (msg.sid && sid && msg.sid !== sid) return;
-        // 后端流式上传（选文件上传）的进度事件，没有对应的 Promise
-        if (msg.type === 'up') {
-          upSet(msg.id, {
-            name: msg.name || '',
-            total: msg.total || 0,
-            done: msg.done || 0,
-            state: msg.state || 'progress',
-            message: msg.message || '',
-          });
-          return;
-        }
-        const done = pending.get(msg.req);
-        if (!done) return;
-        done(msg);
-      });
       $('#fileSub').textContent = 'SFTP · 读取中…';
-      nav('');
+      nav('/');
+    },
+    bootEditor(panelSid, filePath) {
+      sid = panelSid || '';
+      document.title = '编辑器';
+      initTransport();
+      bindEditorTools();
+      loadEditorFile(filePath);
     },
   };
 })();

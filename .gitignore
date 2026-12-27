@@ -1,16 +1,8 @@
-# 构建产物
 /dist/
 /release/
 *.exe
 *.zip
-
-# 调试日志
 *.log
-
-# 图标预览（由 tools/make-icon.ps1 生成，不需要进仓库）
-/assets/app-icon-preview.png
-
-# 编辑器 / 系统垃圾
 .vscode/
 .idea/
 Thumbs.db

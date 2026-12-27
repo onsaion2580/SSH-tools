@@ -1,6 +1,6 @@
 param(
-  [string]$src = (Join-Path (Split-Path $PSScriptRoot -Parent) 'assets\mytx.png'),
-  [string]$out = (Join-Path (Split-Path $PSScriptRoot -Parent) 'assets\app.ico')
+  [string]$src = "F:\AI-Wokwe\woker\ssh-go\assets\mytx.png",
+  [string]$out = "F:\AI-Wokwe\woker\ssh-go\assets\app.ico"
 )
 Add-Type -AssemblyName System.Drawing
 

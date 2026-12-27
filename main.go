@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"io/fs"
 	"log"
 	"net"
@@ -40,7 +41,7 @@ import (
 
 //go:generate echo "web assets are embedded"
 
-var version = "1.2.0"
+var version = "1.0.0-go"
 
 var (
 	win    webview2.WebView
@@ -70,6 +71,7 @@ func main() {
 			log.SetOutput(f)
 		}
 	}
+	store.InitSettings()
 	if !winx.HasWebView2() {
 		winx.MessageBox("SSH Console",
 			"本程序需要 Microsoft Edge WebView2 运行时才能显示界面。\n\n"+
@@ -923,18 +925,25 @@ func handleCallFrom(src webview2.WebView, raw string) (out string, err error) {
 		return jsonResult(map[string]any{"ok": true})
 	case "panel.open":
 		var in struct {
-			Kind string `json:"kind"`
-			Sid  string `json:"sid"`
-			Sort string `json:"sort"`
+			Kind  string `json:"kind"`
+			Sid   string `json:"sid"`
+			Sort  string `json:"sort"`
+			Extra string `json:"extra"`
 		}
 		_ = arg(req.Args, 0, &in)
 		// WebView2 冷启动可能耗时数秒，openPanelSort 内部还会等窗口 ready。
 		// 绝不能把这段等待压在主窗口的 hostCall 回调线程上，否则主窗口跟着假死。
 		// 挂起当前 Promise 后立即归还 UI 线程，创建结果只回给发起打开操作的窗口。
 		return asyncTo(src, req.N, func() any {
-			ok := openPanelSort(in.Kind, in.Sid, in.Sort)
+			ok := openPanelSort(in.Kind, in.Sid, in.Sort, in.Extra)
 			return map[string]any{"ok": ok, "message": okIf(ok, "无法创建独立窗口", "已打开")}
 		}), nil
+	case "panel.closeSelf":
+		// 关闭发起调用的那个窗口自己（WM_CLOSE 异步投递，不会把回调线程连同窗口一起拆没）
+		if hwnd := uintptr(src.Window()); hwnd != 0 {
+			winx.Close(hwnd)
+		}
+		return jsonResult(map[string]any{"ok": true})
 	case "panel.close":
 		var kind string
 		_ = arg(req.Args, 0, &kind)
@@ -1010,6 +1019,58 @@ func handleCallFrom(src webview2.WebView, raw string) (out string, err error) {
 			broadcastTheme(cur)
 		}
 		return jsonResult(map[string]any{"ok": true, "mode": cur})
+	case "settings.get":
+		cur, def := store.KeyDirInfo()
+		return jsonResult(map[string]any{"ok": true, "keyDir": cur, "defaultKeyDir": def})
+	case "settings.pickKeyDir":
+		// 选目录与目录迁移都放后台，选完把结果回给发起窗口；绝不阻塞界面线程
+		var owner uintptr
+		if w := currentWin(); w != nil {
+			owner = uintptr(w.Window())
+		}
+		if hwnd := uintptr(src.Window()); hwnd != 0 {
+			owner = hwnd
+		}
+		return asyncTo(src, req.N, func() any {
+			picked := <-winx.PickDirAsync(owner, "选择密钥存放目录")
+			winx.RestoreIfMinimized(owner)
+			if strings.TrimSpace(picked) == "" {
+				return map[string]any{"ok": true, "cancel": true}
+			}
+			dir, err := store.SetKeyDir(picked)
+			if err != nil {
+				return map[string]any{"ok": false, "message": err.Error()}
+			}
+			_, def := store.KeyDirInfo()
+			return map[string]any{"ok": true, "keyDir": dir, "defaultKeyDir": def}
+		}), nil
+	case "settings.setKeyDir":
+		var dir string
+		_ = arg(req.Args, 0, &dir)
+		return asyncTo(src, req.N, func() any {
+			got, err := store.SetKeyDir(dir)
+			if err != nil {
+				return map[string]any{"ok": false, "message": err.Error()}
+			}
+			_, def := store.KeyDirInfo()
+			return map[string]any{"ok": true, "keyDir": got, "defaultKeyDir": def}
+		}), nil
+	case "settings.openKeyDir":
+		dir := store.Dir()
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return jsonResult(map[string]any{"ok": false, "message": err.Error()})
+		}
+		winx.OpenURL(dir)
+		return jsonResult(map[string]any{"ok": true})
+	case "shell.open":
+		var u string
+		_ = arg(req.Args, 0, &u)
+		u = strings.TrimSpace(u)
+		if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
+			return jsonResult(map[string]any{"ok": false, "message": "只允许打开网页链接"})
+		}
+		winx.OpenURL(u)
+		return jsonResult(map[string]any{"ok": true})
 	case "app.info":
 		return jsonResult(map[string]any{"version": version, "platform": "windows"})
 	case "log":
@@ -1396,17 +1457,29 @@ func panelOwner(kind, sid string) uintptr {
 	if p := panels[kind+"|"+sid]; p != nil {
 		return p.hwnd
 	}
+	// 同类但带了额外 key 的窗口（如编辑器 editor|sid|hash）兜底匹配一个
+	prefix := kind + "|" + sid + "|"
+	for k, p := range panels {
+		if strings.HasPrefix(k, prefix) {
+			return p.hwnd
+		}
+	}
 	return 0
 }
 
 // openPanelSort 给卡片明细开一个真正的独立窗口（第二个 WebView2 实例，独立线程），
 // 可带默认排序（CPU / 内存两张卡现在共用一个「进程排行」窗口）。
-// 窗口已经开着时不重开，只置前并按需要切一下排序。
-func openPanelSort(kind, sid, sortKey string) bool {
+// kind=editor 时 extra 为文件路径：不同文件各自独立开窗，同一文件再开只置前已有窗口。
+func openPanelSort(kind, sid, sortKey, extra string) bool {
 	if kind == "" {
 		return false
 	}
 	key := kind + "|" + sid
+	if kind == "editor" && extra != "" {
+		h := fnv.New64a()
+		_, _ = h.Write([]byte(extra))
+		key += "|" + strconv.FormatUint(h.Sum64(), 16)
+	}
 	panelMu.Lock()
 	if p := panels[key]; p != nil {
 		panelMu.Unlock()
@@ -1488,6 +1561,9 @@ func openPanelSort(kind, sid, sortKey string) bool {
 		if sortKey != "" {
 			target += "&sort=" + url.QueryEscape(sortKey)
 		}
+		if extra != "" {
+			target += "&extra=" + url.QueryEscape(extra)
+		}
 		v.Navigate(target)
 		ready <- true
 		v.Run() // 关窗后返回
@@ -1524,10 +1600,12 @@ func panelMeta(kind string) (string, int, int) {
 		return "路由跟踪", 940, 660
 	case "files":
 		return "文件管理", 1120, 720
+	case "editor":
+		return "编辑器", 1000, 720
 	case "info":
 		return "服务器信息", 1040, 760
 	case "hostnew":
-		return "新增主机", 660, 780
+		return "新增主机", 680, 720
 	default:
 		return "SSH Console", 900, 640
 	}

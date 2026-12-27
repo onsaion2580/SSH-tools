@@ -1,8 +1,7 @@
 param(
-  # 默认都在仓库里的 assets 目录，跟脚本位置走，换机器/换路径都不用改
-  [string]$src = (Join-Path (Split-Path $PSScriptRoot -Parent) 'assets\mytx.png'),
-  [string]$ico = (Join-Path (Split-Path $PSScriptRoot -Parent) 'assets\app.ico'),
-  [string]$preview = (Join-Path (Split-Path $PSScriptRoot -Parent) 'assets\app-icon-preview.png'),
+  [string]$src = "F:\AI-Wokwe\woker\ssh-go\assets\mytx.png",
+  [string]$ico = "F:\AI-Wokwe\woker\ssh-go\assets\app.ico",
+  [string]$preview = "F:\AI-Wokwe\woker\ssh-go\assets\app-icon-preview.png",
   [switch]$plate   # 加这个开关才会垫深色圆角底板；默认完全按原图自己的圆角与透明区生成
 )
 Add-Type -AssemblyName System.Drawing

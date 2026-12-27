@@ -367,9 +367,13 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     hideTermMenu();
     hidePageMenu();
+    hideConnMenu();
   }
 });
-window.addEventListener('blur', hideTermMenu);
+window.addEventListener('blur', () => {
+  hideTermMenu();
+  hideConnMenu();
+});
 
 /* ------------------- 全页面右键菜单（终端以外的任何位置） ------------------- */
 const pageMenu = $('#pageMenu');
@@ -427,13 +431,22 @@ function replaceSelection(ed, text) {
 }
 
 document.addEventListener('contextmenu', (e) => {
-  if (e.target.closest('#terminal') || e.target.closest('.term-menu')) return; // 终端/菜单自己处理
+  if (e.target.closest('#settingsDialog')) return; // 原生 dialog 在顶层，放给浏览器原生菜单（输入框可复制）
+  if (e.target.closest('#terminal')) return; // 终端自己处理
+  if (e.target.closest('.term-menu') || e.target.closest('#connMenu')) {
+    e.preventDefault();
+    return;
+  }
+  if (e.target.closest('#fileList')) return; // 文件区由 files.js 出文件菜单，避免叠两层
   e.preventDefault();
+  hideConnMenu();
   pageMenuTarget = editableFrom(e.target);
   if (pageMenuTarget && document.activeElement !== pageMenuTarget) {
     pageMenuTarget.focus({ preventScroll: true });
   }
   hideTermMenu();
+  const fm = $('#fileMenu');
+  if (fm) fm.hidden = true;
   showPageMenu(e.clientX, e.clientY);
 });
 
@@ -464,7 +477,10 @@ pageMenu.addEventListener('click', async (e) => {
       ed.select();
     } else {
       const sel = window.getSelection();
-      if (sel) sel.selectAllChildren(document.querySelector('.main') || document.body);
+      const scope = PANEL_MODE
+        ? ($('#infoPage') && !$('#infoPage').hidden ? $('#infoBody') : $('#drawerBody')) || document.body
+        : document.querySelector('.main') || document.body;
+      if (sel && scope) sel.selectAllChildren(scope);
     }
   }
 });
@@ -477,6 +493,57 @@ document.addEventListener(
   true
 );
 window.addEventListener('blur', hidePageMenu);
+
+// 非输入框里有选中文字时，Ctrl+C 也能复制（独立窗口/弹窗都生效）
+document.addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || e.shiftKey || !(e.ctrlKey || e.metaKey) || (e.key || '').toLowerCase() !== 'c') return;
+  if (e.target && (e.target.closest('#terminal') || editableFrom(e.target))) return;
+  const sel = window.getSelection();
+  const text = sel ? String(sel) : '';
+  if (!text) return;
+  e.preventDefault();
+  bridge.clip.write(text).then(() => toast('已复制', 'ok'));
+});
+
+/* ------------------------- 节点右键菜单（标签栏 / 主机列表） ------------------------- */
+const connMenu = $('#connMenu');
+let connMenuItems = [];
+let connMenuCtx = null;
+
+function hideConnMenu() {
+  if (connMenu) connMenu.classList.remove('show');
+  connMenuCtx = null;
+}
+
+function showConnMenu(x, y, ctx, items) {
+  hidePageMenu();
+  hideTermMenu();
+  connMenuCtx = ctx;
+  connMenuItems = items;
+  connMenu.innerHTML = items
+    .map((it, i) => `<button type="button" data-mi="${i}" ${it.disabled ? 'disabled' : ''}>${esc(it.label)}</button>`)
+    .join('');
+  placeMenu(connMenu, x, y);
+}
+
+document.addEventListener(
+  'mousedown',
+  (e) => {
+    if (connMenu && !connMenu.contains(e.target)) hideConnMenu();
+  },
+  true
+);
+
+connMenu.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-mi]');
+  if (!btn || btn.disabled) return;
+  const it = connMenuItems[Number(btn.dataset.mi)];
+  const ctx = connMenuCtx;
+  hideConnMenu();
+  if (!it || !ctx) return;
+  if (it.act === 'disconnect') disconnect(ctx.sid || ctx.id);
+  else if (it.act === 'connect') connect(ctx.id);
+});
 
 /* ------------------------------- 主机列表 ------------------------------- */
 async function refreshHosts() {
@@ -550,6 +617,15 @@ $('#hostList').addEventListener('click', async (e) => {
   if (dbl) connect(id);
 });
 
+// 点击侧栏主机列表空白区域时，取消主机上的蓝色选中框（不影响已连接的终端会话）
+document.querySelector('.sidebar').addEventListener('click', (e) => {
+  if (e.target.closest('.host-item, button, .vol-panel, input')) return;
+  if (state.activeId) {
+    state.activeId = null;
+    renderHosts();
+  }
+});
+
 /* ------------------------------- 主机弹窗 ------------------------------- */
 let editingId = null;
 let editingHasKeyText = false;
@@ -571,9 +647,7 @@ function openHostDialog(host) {
     ? '这台主机已加密备份过私钥，留空即沿用；要换密钥就整段粘贴新的'
     : '-----BEGIN OPENSSH PRIVATE KEY-----\n...\n-----END OPENSSH PRIVATE KEY-----';
   autoGrowKeyText();
-  $('#keyTextHint').textContent = editingHasKeyText
-    ? '已加密备份私钥（留空沿用）。连接只认这份备份，原私钥文件删了也不影响。'
-    : '选私钥文件或直接粘贴都行：保存时会加密存一份，之后每次连接都用这份备份，原文件不再需要。';
+  $('#keyTextHint').textContent = '二选一均可，确认后会加密保存，源文件可自行删除，请放心';
   $('#fPassphrase').value = '';
   $('#formHint').textContent = '';
   const auth = host && host.authType === 'key' ? 'key' : 'password';
@@ -759,20 +833,40 @@ function onReady(ev) {
   toast(`已连接 ${host}，正在采集指标…`, 'ok');
 }
 
-async function disconnect() {
-  const sid = state.activeSid;
-  if (!sid) return;
-  const sess = S();
-  await bridge.ssh.disconnect(sid);
+async function disconnect(sid) {
+  const target = typeof sid === 'string' && sid ? sid : state.activeSid;
+  if (!target) return;
+  const sess = state.sessions[target];
+  if (!sess) return;
+  await bridge.ssh.disconnect(target);
   sess.connected = false;
   sess.state = 'closed';
   onClosed('已断开', sess);
 }
 
-function onClosed(msg, sess) {
+// 没有还在线的会话时，把终端、标题、状态栏全部恢复到刚打开的干净状态
+function resetIdleView() {
+  state.activeSid = null;
+  document.body.classList.remove('connected');
+  try {
+    term.reset();
+    term.clear();
+  } catch (_) {}
+  $('#termTitle').textContent = '未连接';
+  $('#termMeta').textContent = '';
+  $('#termPlaceholder').classList.remove('hidden');
+  setStatus('未连接', '');
+  $('#btnDisconnect').disabled = true;
+  $('#btnConnect').disabled = false;
+  $('#btnInfo').disabled = true;
+  paintAll();
+}
+
+function onClosed(msg, sess, opts = {}) {
   const s = sess || S();
+  const wasActive = !!s.sid && s.sid === state.activeSid;
   s.connected = false;
-  if (s.state !== 'error') s.state = 'closed';
+  s.state = opts.keepTerminal ? 'error' : 'closed';
   s.stats = null;
   s.procs = [];
   s.conns = [];
@@ -783,23 +877,45 @@ function onClosed(msg, sess) {
   s.vols = [];
   s.detail = null;
   s.route = { running: false, hops: [], target: '', tool: '', err: '', ms: 0, count: 0, geoBusy: false, local: '' };
-  s.message = msg || '未连接';
-  if (s === S()) {
-    setStatus(msg || '未连接', '');
+  s.message = opts.keepTerminal ? msg || '连接失败' : '';
+  // 断开后不再保留该会话的终端回放缓冲，防止切回或残留时带出上次的文字
+  if (!opts.keepTerminal) s.buf = '';
+
+  if (!wasActive) {
+    renderHosts();
+    renderTabs();
+    return;
+  }
+
+  if (opts.keepTerminal) {
+    // 连接失败：保留终端里的报错行供查看，只把卡片、状态、按钮复位
     document.body.classList.remove('connected');
+    $('#termPlaceholder').classList.add('hidden');
+    $('#termTitle').textContent = '未连接';
+    $('#termMeta').textContent = '';
+    setStatus(msg || '连接失败', 'err');
     $('#btnDisconnect').disabled = true;
     $('#btnConnect').disabled = false;
     $('#btnInfo').disabled = true;
-    $('#termMeta').textContent = '';
     paintAll();
-    if (state.panel) renderPanel();
+    renderHosts();
+    renderTabs();
+    return;
   }
-  renderHosts();
-  renderTabs();
+
+  // 关掉当前查看的会话后，若还有别的在线节点就切过去；一个都不剩就彻底清空
+  const others = Object.values(state.sessions).filter((x) => x && x.sid !== s.sid && (x.connected || x.state === 'connecting'));
+  if (others.length) {
+    switchSession(others[0].sid);
+  } else {
+    resetIdleView();
+    renderTabs();
+    renderHosts();
+  }
 }
 
 $('#btnConnect').addEventListener('click', () => connect());
-$('#btnDisconnect').addEventListener('click', disconnect);
+$('#btnDisconnect').addEventListener('click', () => disconnect());
 $('#btnClear').addEventListener('click', () => {
   term.clear();
   S().buf = '';
@@ -826,7 +942,7 @@ bridge.monitor.onEvent((ev) => {
   if (ev.type === 'state') {
     if (ev.state === 'ready') return onReady(ev);
     if (ev.state === 'closed') {
-      onClosed(ev.message || '连接已断开', sess);
+      onClosed('已断开', sess);
       return;
     }
     if (ev.state === 'error') {
@@ -834,8 +950,8 @@ bridge.monitor.onEvent((ev) => {
       sess.state = 'error';
       sess.connected = false;
       sockErr(sess, ev.message || '连接出错');
-      onClosed('连接错误', sess);
-      if (isCur) {
+      onClosed(ev.message || '连接失败', sess, { keepTerminal: true });
+      if (state.activeSid === sid) {
         toast(ev.message || '连接出错', 'err');
         term.writeln(`\r\n\x1b[31m${ev.message || '连接出错'}\x1b[0m`);
       }
@@ -1178,6 +1294,38 @@ document.addEventListener('keydown', (e) => {
   if (state.panel && !PANEL_MODE) closePanel();
 });
 
+// 选区保护：用户正在窗口正文里用鼠标选字时，不整段替换 innerHTML（否则每秒刷新会把选区抹掉）
+function hasSelectionIn(el) {
+  if (!el) return false;
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount || !String(sel)) return false;
+  const r = sel.getRangeAt(0);
+  return el.contains(r.commonAncestorContainer) || el.contains(sel.anchorNode);
+}
+
+let panelBodyDirty = false;
+let infoDirty = false;
+
+function setDrawerBody(html) {
+  const el = $('#drawerBody');
+  if (!el) return;
+  if (hasSelectionIn(el)) {
+    panelBodyDirty = true;
+    return;
+  }
+  panelBodyDirty = false;
+  el.innerHTML = html;
+}
+
+document.addEventListener('selectionchange', () => {
+  if (!PANEL_MODE) return;
+  clearTimeout(window.__selFlushT);
+  window.__selFlushT = setTimeout(() => {
+    if (panelBodyDirty && !hasSelectionIn($('#drawerBody'))) renderPanel();
+    if (infoDirty && !hasSelectionIn($('#infoBody'))) renderInfo(S().detail || S().info);
+  }, 200);
+});
+
 function renderPanelSub() {
   // 仅更新副标题，避免整表重绘
   const el = $('#drawerSub');
@@ -1191,11 +1339,11 @@ function panelSub() {
     const bits = [];
     if (s && s.cpu) bits.push(`总占用 ${fmtPct(s.cpu.total)}% · ${s.ncpu} 核`);
     if (s && s.mem) bits.push(`内存 ${fmtBytes(kbToBytes(s.mem.usedKb))} / ${fmtBytes(kbToBytes(s.mem.totalKb))}`);
-    return bits.length ? `${bits.join(' · ')} · 每 3 秒刷新` : '采集中…';
+    return bits.length ? bits.join(' · ') : '采集中…';
   }
   if (state.panel === 'net') {
     const active = S().conns.filter((c) => c.state !== 'LISTEN').length;
-    return s && s.net ? `活动连接 ${active} · ↓${fmtSpeed(s.net.rxSpeed)} ↑${fmtSpeed(s.net.txSpeed)} · 每 2 秒刷新` : '采集中…';
+    return s && s.net ? `活动连接 ${active} · ↓${fmtSpeed(s.net.rxSpeed)} ↑${fmtSpeed(s.net.txSpeed)}` : '采集中…';
   }
   if (state.panel === 'route') {
     const r = S().route;
@@ -1203,8 +1351,7 @@ function panelSub() {
     if (r.running) return `正在跟踪 ${target} · 最多 30 跳`;
     if (r.err) return `${target} · ${r.err}`;
     if (!r.hops.length) return S().connected ? `${target} · 尚未开始` : '未连接';
-    const tail = r.tool ? ` · 工具 ${r.tool}` : '';
-    return `共 ${r.hops.length} 跳（含本机） · 用时 ${(r.ms / 1000).toFixed(1)} 秒${tail}`;
+    return `共 ${r.hops.length} 跳（含本机） · 用时 ${(r.ms / 1000).toFixed(1)} 秒`;
   }
   return '';
 }
@@ -1219,28 +1366,23 @@ function renderPanel() {
   if (panel === 'route') {
     $('#drawerTools').innerHTML = `
       <button class="chip on" data-route="trace" ${S().connected && !S().route.running ? '' : 'disabled'}>重新探测</button>
-      <span class="spacer"></span>
-      <span class="hint">${S().route.geoBusy ? '<i class="route-spin"></i>正在查归属地与 ASN…' : '本机发起 · 每跳 3 探 · 归属地 百度/ip-api · ASN Cymru'}</span>`;
-    $('#drawerBody').innerHTML = tableRoute();
+      ${S().route.geoBusy ? '<span class="hint" style="margin-left:10px"><i class="route-spin"></i>正在查归属地与 ASN…</span>' : ''}`;
+    setDrawerBody(tableRoute());
     return;
   }
 
   if (panel === 'net') {
     $('#drawerTools').innerHTML = `
       <button class="chip ${state.filter === 'all' ? 'on' : ''}" data-filter="all">全部连接</button>
-      <button class="chip ${state.filter === 'traffic' ? 'on' : ''}" data-filter="traffic">有流量</button>
-      <span class="spacer"></span>
-      <span class="hint">${S().hasBytes === false ? '当前系统无 ss 字节计数（已回退 netstat），速率不可用' : ''}</span>`;
-    $('#drawerBody').innerHTML = tableConns();
+      <button class="chip ${state.filter === 'traffic' ? 'on' : ''}" data-filter="traffic">有流量</button>`;
+    setDrawerBody(tableConns());
     return;
   }
 
   $('#drawerTools').innerHTML = `
     <button class="chip ${state.sort.proc === 'cpu' ? 'on' : ''}" data-sort="cpu">按 CPU</button>
-    <button class="chip ${state.sort.proc === 'rssKb' ? 'on' : ''}" data-sort="rssKb">按内存</button>
-    <span class="spacer"></span>
-    <span class="hint">点「结束」发 SIGTERM，Shift+点 发 SIGKILL</span>`;
-  $('#drawerBody').innerHTML = tableProcs();
+    <button class="chip ${state.sort.proc === 'rssKb' ? 'on' : ''}" data-sort="rssKb">按内存</button>`;
+  setDrawerBody(tableProcs());
 }
 
 function tableProcs() {
@@ -1248,7 +1390,6 @@ function tableProcs() {
   if (!S().procs.length) return emptyBox('正在采集进程数据…');
   const sortKey = state.sort.proc || 'cpu';
   const rows = [...S().procs].sort((a, b) => b[sortKey] - a[sortKey] || b.rssKb - a.rssKb).slice(0, 80);
-  const totalCpu = S().procs.reduce((a, p) => a + p.cpu, 0);
   const maxMem = Math.max(...rows.map((r) => r.memPercent), 1);
   const body = rows
     .map(
@@ -1274,8 +1415,7 @@ function tableProcs() {
         <th class="num">操作</th>
       </tr></thead>
       <tbody>${body}</tbody>
-    </table>
-    <div class="empty" style="padding:14px 0 0">显示前 ${rows.length} 个进程 · 合计 CPU ${fmtPct(totalCpu)}% · 点表头可切换排序</div>`;
+    </table>`;
 }
 
 /* --------------------------- 连接信息：远端位置 --------------------------- */
@@ -1389,8 +1529,7 @@ function tableConns() {
         <th class="num">操作</th>
       </tr></thead>
       <tbody>${body}</tbody>
-    </table>
-    <div class="empty" style="padding:14px 0 0">共 ${list.length} 条连接 · 速率按 ss 字节计数差分计算${S().hasBytes === false ? '（当前不可用）' : ''}</div>`;
+    </table>`;
 }
 
 function emptyBox(text) {
@@ -1461,7 +1600,7 @@ function tableRoute() {
   }
   if (!r.hops.length) {
     if (r.err) return `<div class="route-state">跟踪失败：${esc(r.err)}</div>`;
-    return emptyBox('还没有结果，点「重新探测」开始');
+    return emptyBox('暂无路由数据');
   }
   const rows = r.hops
     .map((h) => {
@@ -1497,15 +1636,11 @@ function tableRoute() {
       </tr>`;
     })
     .join('');
-  let tail;
+  let tail = '';
   if (r.running) {
     tail = '<div class="route-state"><i class="route-spin"></i>继续探测中…</div>';
   } else if (r.err) {
     tail = `<div class="route-state">跟踪中止：${esc(r.err)}</div>`;
-  } else {
-    tail = `<div class="empty" style="padding:14px 0 0">共 ${r.hops.length} 跳 · 用时 ${(r.ms / 1000).toFixed(1)} 秒${
-      r.tool ? ' · 工具 ' + esc(r.tool) : ''
-    }</div>`;
   }
   return `<table class="grid dense plain route-grid">
       <thead><tr>
@@ -1577,6 +1712,7 @@ function renderInfo(d) {
       ${kv('内核版本', d.kernel)}
       ${kv('硬件架构', d.arch)}
       ${kv('主机名称', d.hostname)}
+      ${kv('已开机时间', d.uptime)}
     </dl></div>`;
 
   const cpuRows = (d.cpus || [])
@@ -1644,7 +1780,13 @@ function renderInfo(d) {
       <th>名称</th><th class="num">大小</th><th class="num">已用</th><th class="num">占比</th><th class="num">可用</th><th>挂载点</th>
     </tr></thead><tbody>${volRows || '<tr><td colspan="6">—</td></tr>'}</tbody></table></div>`;
 
-  $('#infoBody').innerHTML = basic + cpu + modes + memHtml + nets + vols;
+  const infoBodyEl = $('#infoBody');
+  if (hasSelectionIn(infoBodyEl)) {
+    infoDirty = true;
+    return;
+  }
+  infoDirty = false;
+  infoBodyEl.innerHTML = basic + cpu + modes + memHtml + nets + vols;
 }
 
 $('#btnInfo').addEventListener('click', openInfo);
@@ -1737,11 +1879,13 @@ function switchSession(sid, fresh) {
       : s.state === 'connecting'
         ? '正在连接…'
         : '未连接';
+    $('#termMeta').textContent =
+      s.info && s.connected ? `${s.info.kernel} · ${s.info.ncpu} 核${s.info.hostname ? ' · ' + s.info.hostname : ''}` : '';
     $('#termPlaceholder').classList.toggle('hidden', !!s.connected || s.state === 'connecting');
     if (s.connected) term.focus();
   }
   setStatus(
-    s.connected ? `已连接 ${s.host}` : s.state === 'connecting' ? '正在连接…' : s.message || '未连接',
+    s.connected ? `已连接 ${s.host}` : s.state === 'connecting' ? '正在连接…' : '未连接',
     s.connected ? 'ok' : s.state === 'connecting' ? 'busy' : ''
   );
   $('#btnConnect').disabled = !!s.connected || s.state === 'connecting';
@@ -1752,26 +1896,30 @@ function switchSession(sid, fresh) {
   renderHosts();
 }
 
-// 顶部设备标签栏：连了两台以上才出现，点一下切到那台的所有指标
+// 顶部设备标签栏：有节点在线/连接中就显示小按钮（哪怕只有一个），点一下切换
 function renderTabs() {
   const box = $('#devTabs');
   if (!box) return;
   const head = box.closest('.term-head');
   const list = Object.values(state.sessions).filter((s) => s && s.sid && (s.connected || s.state === 'connecting'));
-  if (list.length < 2 || PANEL_MODE) {
+  if (!list.length || PANEL_MODE) {
     box.innerHTML = '';
     box.classList.add('hidden');
     if (head) head.classList.remove('multi');
+    if (!PANEL_MODE && !list.length && !S().connected) {
+      $('#termTitle').textContent = '未连接';
+      $('#termMeta').textContent = '';
+    }
     return;
   }
   box.classList.remove('hidden');
-  // 多台同时在线时头部只留标签按钮，名称/IP 和系统信息都收起来（省地方）
+  // 只要走标签小按钮，头部就不显示节点名称/IP 和系统信息
   if (head) head.classList.add('multi');
   box.innerHTML = list
     .map(
       (s) =>
         `<button class="dev-tab ${s.sid === state.activeSid ? 'on' : ''} ${s.state === 'connecting' ? 'busy' : ''}"` +
-        ` data-sid="${esc(s.sid)}" title="${esc(s.host || '')}">` +
+        ` data-sid="${esc(s.sid)}" title="点击切换 · 右键断开连接">` +
         `<i class="dev-dot"></i>${esc(s.name || s.host || '未命名')}</button>`
     )
     .join('');
@@ -1782,13 +1930,33 @@ $('#devTabs').addEventListener('click', (e) => {
   if (b) switchSession(b.dataset.sid);
 });
 
+$('#devTabs').addEventListener('contextmenu', (e) => {
+  const b = e.target.closest('[data-sid]');
+  if (!b) return;
+  e.preventDefault();
+  e.stopPropagation();
+  showConnMenu(e.clientX, e.clientY, { sid: b.dataset.sid }, [{ label: '断开', act: 'disconnect' }]);
+});
+
+$('#hostList').addEventListener('contextmenu', (e) => {
+  const li = e.target.closest('.host-item');
+  if (!li) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const id = li.dataset.id;
+  const s = state.sessions[id];
+  const on = !!(s && (s.connected || s.state === 'connecting'));
+  showConnMenu(e.clientX, e.clientY, { id }, on ? [{ label: '断开', act: 'disconnect' }] : [{ label: '连接', act: 'connect' }]);
+});
+
 /* ------------------------------- 亮 / 暗主题 ------------------------------- */
 // 主题以主进程为准：任意窗口切换后，后端会广播给主窗口和所有独立窗口
 function applyTheme(mode) {
   const light = mode === 'light';
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
-  const btn = $('#btnTheme');
-  if (btn) btn.textContent = light ? '亮色' : '暗色';
+  document.querySelectorAll('.theme-seg .seg-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.themeMode === (light ? 'light' : 'dark'));
+  });
   try {
     localStorage.setItem('theme', light ? 'light' : 'dark');
   } catch {}
@@ -1800,9 +1968,78 @@ function setTheme(mode) {
   if (r && r.catch) r.catch(() => {});
 }
 
-$('#btnTheme').addEventListener('click', () => {
-  const cur = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
-  setTheme(cur === 'light' ? 'dark' : 'light');
+/* ------------------------------- 设置弹窗 ------------------------------- */
+function applyKeyDirInfo(r) {
+  if (!r || !r.ok) return;
+  const cur = r.keyDir || '';
+  const def = r.defaultKeyDir || '';
+  const inp = $('#keyDirPath');
+  inp.value = cur;
+  inp.title = cur;
+  const isDefault = cur.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() === def.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  $('#btnKeyDirReset').hidden = isDefault;
+}
+
+function openSettings() {
+  const dlg = $('#settingsDialog');
+  applyTheme(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+  if (!dlg.open) dlg.showModal();
+  if (bridge.settings) {
+    bridge.settings.get().then(applyKeyDirInfo).catch(() => {});
+  }
+}
+
+$('#btnSettings').addEventListener('click', openSettings);
+$('#btnSettingsClose').addEventListener('click', () => $('#settingsDialog').close());
+
+document.querySelectorAll('.theme-seg .seg-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    setTheme(btn.dataset.themeMode === 'light' ? 'light' : 'dark');
+  });
+});
+
+$('#btnKeyDirBrowse').addEventListener('click', async () => {
+  const btn = $('#btnKeyDirBrowse');
+  if (btn.disabled || !bridge.settings) return;
+  btn.disabled = true;
+  try {
+    const r = await bridge.settings.pickKeyDir();
+    if (r && r.ok) {
+      if (!r.cancel) {
+        applyKeyDirInfo(r);
+        toast('密钥存放目录已更新', 'ok');
+      }
+    } else {
+      toast((r && r.message) || '更改目录失败', 'err');
+    }
+  } catch (e) {
+    toast('更改目录失败', 'err');
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('#btnKeyDirOpen').addEventListener('click', async () => {
+  if (!bridge.settings) return;
+  const r = await bridge.settings.openKeyDir();
+  if (r && r.ok === false) toast(r.message || '无法打开目录', 'err');
+});
+
+$('#btnKeyDirReset').addEventListener('click', async () => {
+  if (!bridge.settings) return;
+  const r = await bridge.settings.setKeyDir('');
+  if (r && r.ok) {
+    applyKeyDirInfo(r);
+    toast('已恢复默认目录', 'ok');
+  } else {
+    toast((r && r.message) || '恢复失败', 'err');
+  }
+});
+
+document.querySelectorAll('.author-link[data-url]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    bridge.openExternal(btn.dataset.url);
+  });
 });
 
 if (bridge.theme && bridge.theme.onChange) {
@@ -1900,6 +2137,12 @@ function bootPanelWindow() {
     $('#drawer').classList.remove('show');
     $('#filePage').hidden = false;
     if (window.FileUI) window.FileUI.boot(PANEL_SID);
+    return;
+  }
+  if (PANEL_KIND === 'editor') {
+    $('#drawer').classList.remove('show');
+    $('#editorPage').hidden = false;
+    if (window.FileUI && window.FileUI.bootEditor) window.FileUI.bootEditor(PANEL_SID, QS.get('extra') || '');
     return;
   }
   $('#drawer').classList.add('show');
