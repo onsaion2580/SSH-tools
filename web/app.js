@@ -929,6 +929,7 @@ function onClosed(msg, sess, opts = {}) {
   }
 }
 
+$('#btnLogo').addEventListener('click', () => bridge.openExternal('https://github.com/onsaion2580/SSH-tools'));
 $('#btnConnect').addEventListener('click', () => connect());
 $('#btnDisconnect').addEventListener('click', () => disconnect());
 $('#btnClear').addEventListener('click', () => {
