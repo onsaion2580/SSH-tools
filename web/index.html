@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src *"
+    />
+    <title>SSH Console</title>
+    <link rel="stylesheet" href="vendor/xterm.css" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="conn-bar">
+          <button id="btnConnect" class="btn primary">连接</button>
+          <button id="btnDisconnect" class="btn" disabled>断开</button>
+        </div>
+        <div class="status">
+          <i id="statusDot" class="dot"></i>
+          <span id="statusText">未连接</span>
+        </div>
+        <div class="spacer"></div>
+        <button id="btnAddHost" class="btn ghost">＋ 新增主机</button>
+        <button id="btnTheme" class="btn ghost theme-btn" title="切换亮色 / 暗色">暗色</button>
+      </header>
+
+      <div class="main">
+        <aside class="sidebar">
+          <div class="side-head">
+            <span>主机列表</span>
+            <button id="btnAddHost2" class="btn tiny ghost" title="新增主机">＋</button>
+          </div>
+          <ul id="hostList" class="host-list"></ul>
+          <div class="vol-panel">
+            <div class="vol-head">
+              <span>磁盘容量</span>
+              <button id="btnFiles" class="btn tiny ghost" title="在新窗口管理服务器文件（SFTP）">文件管理</button>
+            </div>
+            <ul id="volList" class="vol-list"></ul>
+          </div>
+        </aside>
+
+        <section class="term-pane">
+          <div class="term-head">
+            <span id="termTitle" class="term-title">未连接</span>
+            <div id="devTabs" class="dev-tabs"></div>
+            <span class="term-meta" id="termMeta"></span>
+            <div class="spacer"></div>
+            <button id="btnInfo" class="btn tiny" disabled title="在新窗口查看服务器详细信息">设备信息</button>
+            <button id="btnClear" class="btn tiny">清屏</button>
+          </div>
+          <div id="terminal" class="term-body"></div>
+          <div class="term-placeholder" id="termPlaceholder">
+            <div class="ph-title">请连接终端</div>
+          </div>
+        </section>
+
+        <aside class="dock">
+          <button class="card" data-panel="cpu">
+            <div class="card-top">
+              <span class="card-name">CPU</span>
+              <span class="card-main"><b id="cpuVal">--</b><i>%</i></span>
+            </div>
+            <div class="meter"><span id="cpuMeter"></span></div>
+            <svg class="spark" viewBox="0 0 120 26" preserveAspectRatio="none">
+              <polyline id="cpuSpark" points="" />
+            </svg>
+            <div class="card-foot"><span id="cpuFoot">等待数据</span><span class="more">进程排行 ›</span></div>
+          </button>
+
+          <button class="card" data-panel="mem" id="cardMem">
+            <div class="card-top">
+              <span class="card-name">内存</span>
+              <span class="card-main"><b id="memVal">--</b><i>%</i></span>
+            </div>
+            <div class="meter warm"><span id="memMeter"></span></div>
+            <div class="kv" id="memKv">已用 -- / --</div>
+            <div class="card-foot"><span id="memFoot">Swap --</span><span class="more">进程排行 ›</span></div>
+          </button>
+
+          <button class="card" data-panel="net">
+            <div class="card-top">
+              <span class="card-name">网络</span>
+              <span class="peak" id="netPeak">峰值 ↓-- ↑--</span>
+            </div>
+            <div class="net-row">
+              <span class="net-item"><span class="arrow down">↓</span><b id="netDown">--</b></span>
+              <span class="net-item"><span class="arrow up">↑</span><b id="netUp">--</b></span>
+            </div>
+            <div class="chart">
+              <div class="chart-axis">
+                <span id="axTop">--</span>
+                <span id="axMid">--</span>
+                <span>0</span>
+              </div>
+              <svg class="chart-svg" viewBox="0 0 240 64" preserveAspectRatio="none">
+                <defs>
+                  <linearGradient id="gDown" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#56d3ff" stop-opacity="0.5" />
+                    <stop offset="100%" stop-color="#56d3ff" stop-opacity="0.02" />
+                  </linearGradient>
+                  <linearGradient id="gUp" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#f5b544" stop-opacity="0.45" />
+                    <stop offset="100%" stop-color="#f5b544" stop-opacity="0.02" />
+                  </linearGradient>
+                </defs>
+                <g class="grid">
+                  <line x1="0" y1="6" x2="240" y2="6" />
+                  <line x1="0" y1="32" x2="240" y2="32" />
+                  <line x1="0" y1="58" x2="240" y2="58" />
+                </g>
+                <path id="netUpArea" class="area up" d="" />
+                <path id="netDownArea" class="area down" d="" />
+                <polyline id="netUpLine" class="line-mini up" points="" />
+                <polyline id="netDownLine" class="line-mini down" points="" />
+              </svg>
+            </div>
+            <div class="card-foot"><span id="netFoot">当前连接 --</span><span class="more">连接信息 ›</span></div>
+          </button>
+
+          <div class="card static" id="cardDisk">
+            <div class="card-top">
+              <span class="card-name">磁盘</span>
+              <span class="disk-io">
+                <span class="io-read"><i>读</i><b id="diskRead">--</b></span>
+                <span class="io-write"><i>写</i><b id="diskWrite">--</b></span>
+              </span>
+            </div>
+            <div class="card-foot"><span id="diskLat">IO 延时 --</span><span id="diskIops">IOPS --</span></div>
+          </div>
+
+          <button class="card" data-panel="route" id="cardPing">
+            <div class="card-top">
+              <span class="card-name">延迟</span>
+              <span class="card-main"><b id="pingVal">--</b><i id="pingUnit">ms</i></span>
+            </div>
+            <svg class="spark ping" viewBox="0 0 120 26" preserveAspectRatio="none">
+              <polyline id="pingSpark" points="" />
+            </svg>
+            <div class="card-foot"><span id="pingFoot">近 15 秒</span><span class="more">路由跟踪 ›</span></div>
+          </button>
+
+        </aside>
+      </div>
+    </div>
+
+    <div class="scrim" id="scrim"></div>
+    <section class="drawer" id="drawer">
+      <div class="drawer-head">
+        <div class="drawer-title-wrap">
+          <h3 id="drawerTitle">进程排行</h3>
+          <div class="drawer-sub" id="drawerSub"></div>
+        </div>
+        <div class="spacer"></div>
+        <span class="live"><i></i>实时</span>
+        <button id="drawerClose" class="btn icon">✕</button>
+      </div>
+      <div class="drawer-tools" id="drawerTools"></div>
+      <div class="drawer-body" id="drawerBody"></div>
+    </section>
+
+    <!-- 设备信息页：连上服务器后可打开，展示系统 / CPU / 内存 / 网卡 / 文件系统 -->
+    <section class="infopage" id="infoPage" hidden>
+      <div class="info-sheet">
+        <div class="info-head">
+          <h3>服务器信息</h3>
+          <span class="info-sub" id="infoSub"></span>
+          <div class="spacer"></div>
+          <button id="btnInfoRefresh" class="btn tiny">刷新</button>
+          <button id="infoClose" class="btn icon">✕</button>
+        </div>
+        <div class="info-body" id="infoBody"></div>
+      </div>
+    </section>
+
+    <!-- 文件管理页：独立窗口里用，走同一条 SSH 连接上的 SFTP -->
+    <section class="filepage" id="filePage" hidden>
+      <div class="file-head">
+        <h3>文件管理</h3>
+        <span class="file-sub" id="fileSub">SFTP</span>
+        <div class="spacer"></div>
+        <button id="fileUpBtn" class="btn tiny ghost" title="查看正在上传和已完成的文件">上传情况</button>
+        <button id="fileRefresh" class="btn tiny">刷新</button>
+        <button id="fileClose" class="btn icon">✕</button>
+      </div>
+      <div class="file-tools">
+        <button id="fileUp" class="btn tiny" title="返回上级目录">↑ 上级</button>
+        <button id="fileHome" class="btn tiny" title="回到主目录">主目录</button>
+        <input id="filePath" class="file-path" spellcheck="false" placeholder="/root" />
+        <button id="fileGo" class="btn tiny">前往</button>
+      </div>
+      <div class="file-tools file-tools2">
+        <button id="fileUpload" class="btn tiny">上传</button>
+        <button id="fileNewDir" class="btn tiny">新建文件夹</button>
+        <button id="fileNewFile" class="btn tiny">新建文件</button>
+        <button id="fileDownload" class="btn tiny" disabled>下载</button>
+        <button id="fileCopy" class="btn tiny" disabled>复制</button>
+        <button id="fileCut" class="btn tiny" disabled>剪切</button>
+        <button id="filePaste" class="btn tiny" disabled>粘贴</button>
+        <button id="fileChmod" class="btn tiny" disabled>权限</button>
+        <button id="fileZip" class="btn tiny" disabled>压缩</button>
+        <button id="fileUnzip" class="btn tiny" disabled>解压</button>
+        <button id="fileDelete" class="btn tiny danger" disabled>删除</button>
+        <div class="spacer"></div>
+        <button id="fileView" class="btn tiny ghost" title="在列表和大图标之间切换">图标</button>
+      </div>
+      <div class="file-list-wrap">
+        <div class="file-row file-row-head">
+          <span class="ficon"></span>
+          <span class="fname sort" data-sort="name">名称</span>
+          <span class="fsize sort" data-sort="size">大小</span>
+          <span class="fmode">权限</span>
+          <span class="ftime sort" data-sort="mtime">修改时间</span>
+          <span class="fowner">属主</span>
+        </div>
+        <div class="file-list" id="fileList"></div>
+      </div>
+      <div class="file-foot" id="fileFoot">正在连接…</div>
+      <div class="file-drop" id="fileDrop" hidden>
+        <div class="file-drop-box">松手即上传到 <b id="fileDropPath">/</b><span>文件、多个文件或整个文件夹都行</span></div>
+      </div>
+      <div class="file-ups" id="fileUps" hidden>
+        <div class="file-ups-head">
+          <b>上传情况</b>
+          <span id="fileUpsSum">—</span>
+          <div class="spacer"></div>
+          <button id="fileUpsClear" class="btn tiny ghost">清空已完成</button>
+          <button id="fileUpsClose" class="btn icon">✕</button>
+        </div>
+        <div class="file-ups-body" id="fileUpsBody"></div>
+      </div>
+      <div class="file-menu" id="fileMenu" hidden></div>
+      <div class="file-edit" id="fileEdit" hidden>
+        <div class="file-edit-head">
+          <span class="file-edit-name" id="fileEditName"></span>
+          <div class="spacer"></div>
+          <button id="fileEditSave" class="btn tiny">保存</button>
+          <button id="fileEditClose" class="btn tiny ghost">关闭</button>
+        </div>
+        <textarea id="fileEditArea" spellcheck="false"></textarea>
+      </div>
+    </section>
+
+    <dialog class="dialog" id="hostDialog">
+      <form method="dialog" id="hostForm">
+        <h3 id="hostDialogTitle">新增主机</h3>
+        <div class="form-grid">
+          <label>名称<input id="fName" placeholder="生产机 / 测试机" /></label>
+          <label>主机<input id="fHost" placeholder="1.2.3.4 或域名" required /></label>
+          <label>端口<input id="fPort" type="number" value="22" min="1" max="65535" /></label>
+          <label>用户名<input id="fUser" value="root" /></label>
+        </div>
+        <div class="auth-row">
+          <label class="radio"><input type="radio" name="auth" value="password" checked /><span>密码登录</span></label>
+          <label class="radio"><input type="radio" name="auth" value="key" /><span>私钥登录</span></label>
+        </div>
+        <div id="panePassword" class="pane">
+          <label class="full">密码<input id="fPassword" type="password" autocomplete="off" placeholder="留空则沿用已保存密码" /></label>
+        </div>
+        <div id="paneKey" class="pane hidden">
+          <label class="full">私钥文件
+            <span class="path-row">
+              <input id="fKeyPath" placeholder="C:\Users\you\.ssh\id_rsa（可留空，直接用下面的内容）" />
+              <button type="button" class="btn tiny" id="btnPickKey">浏览</button>
+            </span>
+          </label>
+          <label class="full">或直接粘贴私钥内容
+            <textarea id="fKeyText" class="key-text" rows="5" spellcheck="false"
+              placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;...&#10;-----END OPENSSH PRIVATE KEY-----"></textarea>
+          </label>
+          <div class="key-hint" id="keyTextHint">选私钥文件或粘贴都行，保存时会加密存一份，之后连接只用这份备份。</div>
+          <label class="full">私钥口令<input id="fPassphrase" type="password" autocomplete="off" placeholder="没有口令则留空" /></label>
+        </div>
+        <div class="dialog-foot">
+          <span class="hint" id="formHint"></span>
+          <div class="spacer"></div>
+          <button type="button" class="btn" id="btnCancelHost">取消</button>
+          <button type="submit" class="btn primary">保存</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div class="toast" id="toast"></div>
+
+    <div class="term-menu" id="termMenu">
+      <button type="button" data-act="copy">复制<span class="kbd">Ctrl+Shift+C</span></button>
+      <button type="button" data-act="paste">粘贴<span class="kbd">Ctrl+V</span></button>
+      <div class="sep"></div>
+      <button type="button" data-act="selectAll">全选</button>
+      <button type="button" data-act="clear">清屏</button>
+    </div>
+
+    <div class="term-menu" id="pageMenu">
+      <button type="button" data-act="copy">复制<span class="kbd">Ctrl+C</span></button>
+      <button type="button" data-act="paste">粘贴<span class="kbd">Ctrl+V</span></button>
+      <button type="button" data-act="cut">剪切<span class="kbd">Ctrl+X</span></button>
+      <div class="sep"></div>
+      <button type="button" data-act="selectAll">全选</button>
+    </div>
+
+    <div class="modal-scrim" id="modalScrim">
+      <div class="modal">
+        <h4 id="modalTitle">确认操作</h4>
+        <p id="modalText"></p>
+        <div class="modal-foot">
+          <button class="btn" id="modalCancel">取消</button>
+          <button class="btn primary" id="modalOk">确定</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="vendor/xterm.js"></script>
+    <script src="vendor/addon-fit.js"></script>
+    <script src="host.js"></script>
+    <script src="files.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
+
