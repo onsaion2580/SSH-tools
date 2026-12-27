@@ -600,6 +600,7 @@ $('#hostList').addEventListener('click', async (e) => {
     state.hosts = await bridge.hosts.remove(id);
     if (state.activeId === id) state.activeId = null;
     renderHosts();
+    syncConnButtons();
     toast('已删除', 'ok');
     return;
   }
@@ -613,6 +614,7 @@ $('#hostList').addEventListener('click', async (e) => {
   // 点一台已经登录着的主机 = 切到它那套终端和指标，不用重连
   const s = state.sessions[id];
   if (s && s.connected && id !== state.activeSid) switchSession(id);
+  syncConnButtons();
   // 双击（或连着点两下）直接连
   if (dbl) connect(id);
 });
@@ -623,6 +625,7 @@ document.querySelector('.sidebar').addEventListener('click', (e) => {
   if (state.activeId) {
     state.activeId = null;
     renderHosts();
+    syncConnButtons();
   }
 });
 
@@ -767,6 +770,20 @@ function setStatus(text, cls) {
   $('#statusDot').className = `dot ${cls || ''}`;
 }
 
+// 顶栏「连接 / 断开」统一按当前选中节点的状态刷新：
+// 选中未连接节点 → 可点连接、禁用断开；选中已连接节点 → 禁用连接（变暗）、可点断开。
+// 连接中的节点允许点「断开」取消拨号。
+function syncConnButtons() {
+  const targetId = state.activeId || state.activeSid;
+  const sess = targetId ? state.sessions[targetId] : null;
+  const connected = !!(sess && sess.connected);
+  const connecting = !!(sess && !sess.connected && sess.state === 'connecting');
+  const btnConn = $('#btnConnect');
+  const btnDisc = $('#btnDisconnect');
+  if (btnConn) btnConn.disabled = connected || connecting;
+  if (btnDisc) btnDisc.disabled = !(connected || connecting);
+}
+
 async function connect(id) {
   const targetId = id || state.activeId;
   if (!targetId) return toast('请先选择一个主机', 'err');
@@ -784,12 +801,11 @@ async function connect(id) {
   setStatus('正在连接…', 'busy');
   renderHosts();
   renderTabs();
-  $('#btnConnect').disabled = true;
-  $('#btnDisconnect').disabled = false; // 拨号期间也能点断开把它取消掉
+  syncConnButtons();
   const res = await bridge.ssh.connect(targetId, term.cols, term.rows);
   if (!res || !res.ok) {
     sess.state = 'error';
-    $('#btnConnect').disabled = false;
+    syncConnButtons();
     setStatus('连接失败', 'err');
     term.writeln(`\r\n\x1b[31m连接失败：${(res && res.message) || '未知错误'}\x1b[0m`);
     toast(`连接失败：${(res && res.message) || '未知错误'}`, 'err');
@@ -826,8 +842,7 @@ function onReady(ev) {
     paintAll();
     term.focus(); // 连上就把键盘焦点交给终端，Ctrl+C 等按键立刻可用
   }
-  $('#btnConnect').disabled = false;
-  $('#btnDisconnect').disabled = false;
+  syncConnButtons();
   renderHosts();
   renderTabs();
   toast(`已连接 ${host}，正在采集指标…`, 'ok');
@@ -842,6 +857,7 @@ async function disconnect(sid) {
   sess.connected = false;
   sess.state = 'closed';
   onClosed('已断开', sess);
+  syncConnButtons();
 }
 
 // 没有还在线的会话时，把终端、标题、状态栏全部恢复到刚打开的干净状态
@@ -856,8 +872,7 @@ function resetIdleView() {
   $('#termMeta').textContent = '';
   $('#termPlaceholder').classList.remove('hidden');
   setStatus('未连接', '');
-  $('#btnDisconnect').disabled = true;
-  $('#btnConnect').disabled = false;
+  syncConnButtons();
   $('#btnInfo').disabled = true;
   paintAll();
 }
@@ -884,6 +899,7 @@ function onClosed(msg, sess, opts = {}) {
   if (!wasActive) {
     renderHosts();
     renderTabs();
+    syncConnButtons();
     return;
   }
 
@@ -894,8 +910,7 @@ function onClosed(msg, sess, opts = {}) {
     $('#termTitle').textContent = '未连接';
     $('#termMeta').textContent = '';
     setStatus(msg || '连接失败', 'err');
-    $('#btnDisconnect').disabled = true;
-    $('#btnConnect').disabled = false;
+    syncConnButtons();
     $('#btnInfo').disabled = true;
     paintAll();
     renderHosts();
@@ -1888,8 +1903,7 @@ function switchSession(sid, fresh) {
     s.connected ? `已连接 ${s.host}` : s.state === 'connecting' ? '正在连接…' : '未连接',
     s.connected ? 'ok' : s.state === 'connecting' ? 'busy' : ''
   );
-  $('#btnConnect').disabled = !!s.connected || s.state === 'connecting';
-  $('#btnDisconnect').disabled = !s.connected && s.state !== 'connecting';
+  syncConnButtons();
   $('#btnInfo').disabled = !s.connected;
   paintAll();
   renderTabs();
@@ -2201,6 +2215,7 @@ if (PANEL_MODE) {
       state.activeId = state.hosts[0].id;
       renderHosts();
     }
+    syncConnButtons();
     renderTabs();
   });
 }
