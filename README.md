@@ -34,6 +34,26 @@
 
 ---
 
+## 📸 界面预览
+
+**主界面（多节点终端 + 实时性能监控）**
+
+![主界面](docs/screenshots/main-light.png)
+
+| 文件管理（SFTP） | 独立代码编辑器 |
+| --- | --- |
+| ![文件管理](docs/screenshots/files.png) | ![代码编辑器](docs/screenshots/editor.png) |
+
+| 进程排行 | 网络连接信息 |
+| --- | --- |
+| ![进程排行](docs/screenshots/processes.png) | ![连接信息](docs/screenshots/connections.png) |
+
+| 路由跟踪 | 设置中心 |
+| --- | --- |
+| ![路由跟踪](docs/screenshots/traceroute.png) | ![设置中心](docs/screenshots/settings.png) |
+
+---
+
 ## 📥 下载与运行
 
 1. 前往 [Releases 页面](https://github.com/onsaion2580/SSH-tools/releases) 下载最新版（当前推荐 **[v2.1](https://github.com/onsaion2580/SSH-tools/releases/tag/v2.1)**）压缩包。
@@ -116,6 +136,7 @@ go build -trimpath -ldflags="-H windowsgui -s -w" -o dist\SSH-Console.exe .
 │  ├─ store/                配置存储、DPAPI 加密与密钥目录迁移
 │  └─ winx/                 Windows 原生能力封装（DPAPI、WebView2 检测与自愈、窗口与对话框等）
 ├─ tools/                   应用图标生成脚本
+├─ docs/screenshots/        README 界面预览截图
 └─ assets/                  应用图标素材
 ```
 
