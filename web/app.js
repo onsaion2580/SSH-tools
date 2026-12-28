@@ -133,7 +133,7 @@ $('#modalScrim').addEventListener('click', (e) => {
 
 /* ------------------------------- 终端 ------------------------------- */
 const term = new Terminal({
-  fontFamily: '"Cascadia Mono", "JetBrains Mono", Consolas, monospace',
+  fontFamily: '"Cascadia Mono", "JetBrains Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace',
   fontSize: 13,
   lineHeight: 1.25,
   cursorBlink: true,

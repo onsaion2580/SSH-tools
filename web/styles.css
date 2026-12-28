@@ -38,7 +38,7 @@
   --dot-off: #3d4a5c;
   --sep: rgba(34, 45, 61, 0.55);
   --font: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", system-ui, sans-serif;
-  --mono: "Cascadia Mono", "JetBrains Mono", Consolas, "Courier New", monospace;
+  --mono: "Cascadia Mono", "JetBrains Mono", Consolas, "Courier New", "Microsoft YaHei UI", "Microsoft YaHei", monospace;
 }
 
 * {

@@ -1,10 +1,13 @@
-# 构建 SSH Console（Go + WebView2 版）
-# 用法：  .\build.ps1
+﻿# 构建 SSH Console（Go + WebView2 版）
+# 用法：.\build.ps1（需先安装 Go 并加入 PATH）
 $ErrorActionPreference = "Stop"
-$goBin = "D:\dev\go\bin"
-if (-not (Test-Path (Join-Path $goBin "go.exe"))) {
-    Write-Host "未找到 Go 工具链：$goBin\go.exe" -ForegroundColor Red
-    exit 1
+$goCmd = Get-Command go -ErrorAction SilentlyContinue
+if ($goCmd) {
+    $goBin = Split-Path -Parent $goCmd.Source
+} else {
+    $fallback = Join-Path $env:ProgramFiles "Go\bin\go.exe"
+    if (Test-Path $fallback) { $goBin = Split-Path -Parent $fallback }
+    else { Write-Host "未找到 Go 工具链，请安装 Go 或将 go 加入 PATH" -ForegroundColor Red; exit 1 }
 }
 $env:Path = "$goBin;" + $env:Path
 $env:GOPROXY = "https://goproxy.cn,direct"

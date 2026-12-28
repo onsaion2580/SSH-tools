@@ -1,9 +1,6 @@
-/dist/
-/release/
+dist/
+release/
+temp-shots/
 *.exe
 *.zip
 *.log
-.vscode/
-.idea/
-Thumbs.db
-desktop.ini

@@ -1,7 +1,7 @@
-param(
-  [string]$src = "F:\AI-Wokwe\woker\ssh-go\assets\mytx.png",
-  [string]$ico = "F:\AI-Wokwe\woker\ssh-go\assets\app.ico",
-  [string]$preview = "F:\AI-Wokwe\woker\ssh-go\assets\app-icon-preview.png",
+﻿param(
+    [string]$src = (Join-Path $PSScriptRoot "..\assets\mytx.png"),
+    [string]$ico = (Join-Path $PSScriptRoot "..\assets\app.ico"),
+    [string]$preview = (Join-Path $PSScriptRoot "..\assets\app-icon-preview.png"),
   [switch]$plate   # 加这个开关才会垫深色圆角底板；默认完全按原图自己的圆角与透明区生成
 )
 Add-Type -AssemblyName System.Drawing

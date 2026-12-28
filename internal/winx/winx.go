@@ -13,7 +13,6 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
-	"golang.org/x/sys/windows/registry"
 )
 
 var (
@@ -696,38 +695,4 @@ func Unprotect(data []byte) (string, error) {
 	}
 	defer out.free()
 	return string(out.bytes()), nil
-}
-
-/* --------------------------- WebView2 运行时 --------------------------- */
-
-var edgeClientKeys = []string{
-	`SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`,
-	`SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`,
-}
-
-// HasWebView2 检测系统是否装了 WebView2 运行时
-func HasWebView2() bool {
-	for _, root := range []registry.Key{registry.LOCAL_MACHINE, registry.CURRENT_USER} {
-		for _, path := range edgeClientKeys {
-			k, err := registry.OpenKey(root, path, registry.QUERY_VALUE)
-			if err != nil {
-				continue
-			}
-			v, _, err := k.GetStringValue("pv")
-			k.Close()
-			if err == nil && v != "" && v != "0.0.0.0" {
-				return true
-			}
-		}
-	}
-	// 兜底：Edge 自带的 WebView2 目录
-	if _, err := os.Stat(os.Getenv("ProgramFiles(x86)") + `\Microsoft\EdgeWebView\Application`); err == nil {
-		return true
-	}
-	return false
-}
-
-// InstallWebView2 打开微软官方 Evergreen 引导安装器下载页
-func InstallWebView2() {
-	OpenURL("https://go.microsoft.com/fwlink/p/?LinkId=2124703")
 }

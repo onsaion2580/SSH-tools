@@ -72,14 +72,10 @@ func main() {
 		}
 	}
 	store.InitSettings()
-	if !winx.HasWebView2() {
-		winx.MessageBox("SSH Console",
-			"本程序需要 Microsoft Edge WebView2 运行时才能显示界面。\n\n"+
-				"点「确定」后会打开微软官方安装页，下载并安装「Evergreen Bootstrapper」后重新打开本程序即可。\n\n"+
-				"（Windows 11 与已更新的 Windows 10 通常已自带，可忽略本提示。）",
-			0x00000040|0x00000001) // MB_ICONINFORMATION | MB_OKCANCEL
-		winx.InstallWebView2()
-		return
+	// 先尝试原地自愈「文件已存在但注册表指向损坏版本」的运行时（Windows Sandbox 常见）
+	winx.RepairLocalWebView2()
+	if !ensureWebView2Flow(winx.HasWebView2, winx.AutoInstallWebView2, askInstallWebView2) {
+		return // 用户点「取消」或关闭提示框，直接结束进程
 	}
 
 	dir, err := extractUI()
@@ -89,17 +85,28 @@ func main() {
 	}
 	uiRoot = dir
 
-	win = webview2.NewWithOptions(webview2.WebViewOptions{
-		Debug:     false,
-		AutoFocus: true,
-		DataPath:  filepath.Join(os.Getenv("LOCALAPPDATA"), "SSH Console", "webview"),
-		WindowOptions: webview2.WindowOptions{
-			Title:  "SSH Console",
-			Width:  1360,
-			Height: 860,
-			Center: true,
-		},
-	})
+	newMainWindow := func() webview2.WebView {
+		return webview2.NewWithOptions(webview2.WebViewOptions{
+			Debug:     false,
+			AutoFocus: true,
+			DataPath:  filepath.Join(os.Getenv("LOCALAPPDATA"), "SSH Console", "webview"),
+			WindowOptions: webview2.WindowOptions{
+				Title:  "SSH Console",
+				Width:  1360,
+				Height: 860,
+				Center: true,
+			},
+		})
+	}
+	win = newMainWindow()
+	if win == nil {
+		// 极端情况：检测通过但建窗失败（如运行时损坏），允许一键修复后重试一次
+		if askInstallWebView2("创建窗口失败，WebView2 运行时可能未正确安装。\n\n点「确定」尝试自动修复安装，点「取消」结束程序。") {
+			if err := winx.AutoInstallWebView2(); err == nil {
+				win = newMainWindow()
+			}
+		}
+	}
 	if win == nil {
 		winx.MessageBox("SSH Console", "创建窗口失败，可能是 WebView2 运行时未正确安装。", 0x00000010)
 		return
@@ -183,6 +190,35 @@ func extractUI() (string, error) {
 }
 
 /* -------------------------------- 事件下发 -------------------------------- */
+
+// askInstallWebView2 在窗口创建前弹出原生确认框：确定（返回 true）继续安装，取消/关闭（false）退出。
+func askInstallWebView2(text string) bool {
+	const flags uintptr = 0x00000020 | 0x00000001 | 0x00010000 | 0x00040000 // MB_ICONQUESTION | MB_OKCANCEL | MB_SETFOREGROUND | MB_TOPMOST
+	return winx.MessageBox("SSH Console", text, flags) == 1                 // IDOK == 1
+}
+
+// ensureWebView2Flow 启动时检测 WebView2 运行时，缺失时确认后自动下载安装，取消则返回 false。
+// 拆成纯逻辑函数便于单元测试覆盖确认、取消、重试各分支。
+func ensureWebView2Flow(has func() bool, install func() error, ask func(text string) bool) bool {
+	prompt := "缺少 WebView2 运行时框架（Microsoft Edge WebView2 界面框架），是否安装？\n\n点「确定」自动下载安装，点「取消」结束程序。"
+	for {
+		if has() {
+			return true // 已安装（或刚装好）直接继续启动，不弹窗
+		}
+		if !ask(prompt) {
+			return false
+		}
+		err := install()
+		if err == nil && has() {
+			return true
+		}
+		if err != nil {
+			prompt = "WebView2 运行时安装未完成：\n" + err.Error() + "\n\n点「确定」重试安装，点「取消」结束程序。"
+		} else {
+			prompt = "安装后仍未检测到 WebView2 运行时。\n\n点「确定」重试安装，点「取消」结束程序。"
+		}
+	}
+}
 
 func currentWin() webview2.WebView {
 	winMu.Lock()
